@@ -278,6 +278,60 @@ var UAKCore = (function () {
     return voices.length ? voices : null;
   }
 
+  // --- uakino: Title page fallback (§4.4) ---
+
+  function otherFiles(root) {
+    return toArray(root.querySelectorAll('[data-file]')).map(function (li) {
+      return abs(li.getAttribute('data-file'));
+    }).filter(function (file) { return file && !playerOf(file); });
+  }
+
+  /** playlists.php body → data-file URLs of players other than ashdi, which the parsers skip. */
+  function otherPlayers(body) {
+    var data;
+    try {
+      data = JSON.parse(body);
+    } catch (e) {
+      return [];
+    }
+    return data && data.response ? otherFiles(doc(data.response)) : [];
+  }
+
+  function infoValue(root, label) {
+    var rows = toArray(root.querySelectorAll('.film-info .fi-item'));
+    for (var i = 0; i < rows.length; i++) {
+      if (text(rows[i].querySelector('.fi-label')) === label) return text(rows[i].querySelector('.fi-desc'));
+    }
+    return '';
+  }
+
+  /** Title page → { player, xfield, iframe, others }; see SPEC §4.4 for the order the plugin tries them in. */
+  function parseTitlePage(html) {
+    var root = doc(html);
+    var name = infoValue(root, 'Озвучення:') || 'ashdi';
+    var frames = toArray(root.querySelectorAll('iframe'));
+    var iframe = [];
+    var others = [];
+    for (var i = 0; i < frames.length; i++) {
+      var src = abs(frames[i].getAttribute('src') || frames[i].getAttribute('data-src'));
+      var id = frames[i].getAttribute('id') || '';
+      if (playerOf(src)) iframe.push(voice(name, [{ n: 1, title: name, file: src }]));
+      // Player iframes are id="pre-<host>" (pre-ashdivip); pre-trailer is the YouTube trailer.
+      else if (id.indexOf('pre-') === 0 && id !== 'pre-trailer') others.push(src);
+    }
+    var box = root.querySelector('.playlists-ajax[data-xfname]');
+    var xfname = box ? box.getAttribute('data-xfname') : '';
+    var prepared = root.querySelector('.playlists-player');
+    // Through parsePlaylist itself, so the page follows every playlist layout it knows.
+    var player = prepared ? parsePlaylist(JSON.stringify({ success: true, response: prepared.outerHTML })) : null;
+    return {
+      player: player,
+      xfield: !player && xfname && xfname !== 'playlist' ? xfname : null,
+      iframe: iframe.length ? iframe : null,
+      others: prepared ? others.concat(otherFiles(prepared)) : others
+    };
+  }
+
   // --- players (§4.8) ---
 
   /** "[1080p]u1,[720p]u2" → { url: highest, quality: map }; a plain URL → { url }. */
@@ -354,6 +408,8 @@ var UAKCore = (function () {
     mergeTitles: mergeTitles,
     studioKey: studioKey,
     parsePlaylist: parsePlaylist,
+    parseTitlePage: parseTitlePage,
+    otherPlayers: otherPlayers,
     quality: quality,
     extractAshdiFile: extractAshdiFile,
     hostOf: hostOf,
