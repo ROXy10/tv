@@ -411,6 +411,87 @@ var UAKCore = (function () {
     return v.original ? v.name + ' · оригінал / субтитри' : v.name;
   }
 
+  // --- saved Card choice: uak_choices = { '<movie|tv>_<id>': { source, studio, player, t } } ---
+
+  var CHOICES_MAX = 200;
+
+  // TMDB ids of films and serials overlap.
+  function choiceKey(card) {
+    return (cardKind(card) === 'movie' ? 'movie' : 'tv') + '_' + card.id;
+  }
+
+  /** Storage value (object, JSON string or junk) → choices object. */
+  function readChoices(raw) {
+    if (typeof raw === 'string') {
+      try {
+        raw = JSON.parse(raw);
+      } catch (e) {
+        return {};
+      }
+    }
+    return raw && typeof raw === 'object' && !(raw instanceof Array) ? raw : {};
+  }
+
+  /** New choices with key = value; over CHOICES_MAX the entry with the smallest t goes. Input is not mutated. */
+  function saveChoice(choices, key, value) {
+    var out = {};
+    var keys = [];
+    for (var k in choices) {
+      if (Object.prototype.hasOwnProperty.call(choices, k) && k !== key) {
+        out[k] = choices[k];
+        keys.push(k);
+      }
+    }
+    out[key] = value;
+    keys.sort(function (a, b) { return ((out[a] && out[a].t) || 0) - ((out[b] && out[b].t) || 0); });
+    for (var i = 0; i < keys.length - (CHOICES_MAX - 1); i++) delete out[keys[i]];
+    return out;
+  }
+
+  /** Index of the Voice to highlight: same studio + player, else same studio; -1 if none. Source is not compared. */
+  function pickVoice(voices, choice) {
+    if (!choice || !choice.studio) return -1;
+    var studio = -1;
+    for (var i = 0; i < voices.length; i++) {
+      if (voices[i].studio !== choice.studio) continue;
+      if (voices[i].player === choice.player) return i;
+      if (studio < 0) studio = i;
+    }
+    return studio;
+  }
+
+  // --- progress (§4.8) ---
+
+  /** Port of Lampa Utils.hash: Java String.hashCode, abs, as a string; '' → 0 (Timeline ignores it). */
+  function lampaHash(input) {
+    var s = (input || '') + '';
+    var h = 0;
+    if (!s.length) return h;
+    for (var i = 0; i < s.length; i++) {
+      h = ((h << 5) - h) + s.charCodeAt(i);
+      h = h & h;
+    }
+    return Math.abs(h) + '';
+  }
+
+  /**
+   * Timeline hash as in Lampa core: { season, episode, name } for an Episode, { name } (original title) for a film.
+   * hash defaults to lampaHash; the plugin passes Lampa.Utils.hash.
+   */
+  function progressHash(p, hash) {
+    hash = hash || lampaHash;
+    // Without ':' season 11 episode 2 and season 1 episode 12 collide.
+    return hash(p.season ? [p.season, p.season > 10 ? ':' : '', p.episode, p.name].join('') : p.name);
+  }
+
+  /** progressHash input for an Episode of a Title; Title.progressName (AniHub non-Season Title) replaces the Card name. */
+  function progressOf(card, title, ep) {
+    card = card || {};
+    title = title || {};
+    if (cardKind(card) === 'movie') return { name: card.original_title };
+    return { season: title.season || 1, episode: ep.n, name: title.progressName || card.original_name || card.original_title };
+  }
+
   // --- players (§4.8) ---
 
   /** "[1080p]u1,[720p]u2" → { url: highest, quality: map }; a plain URL → { url }. */
@@ -492,6 +573,13 @@ var UAKCore = (function () {
     otherPlayers: otherPlayers,
     orderVoices: orderVoices,
     voiceLabel: voiceLabel,
+    choiceKey: choiceKey,
+    readChoices: readChoices,
+    saveChoice: saveChoice,
+    pickVoice: pickVoice,
+    lampaHash: lampaHash,
+    progressHash: progressHash,
+    progressOf: progressOf,
     quality: quality,
     extractAshdiFile: extractAshdiFile,
     hostOf: hostOf,
