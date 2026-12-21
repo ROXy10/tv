@@ -21,8 +21,11 @@ function makeEnv(opts) {
   var $ = jqueryFactory(dom.window);
   var store = Object.assign({}, opts.store);
   var defaults = {};
-  var calls = { noty: [], components: [], params: [], net: [], log: [] };
+  var calls = { noty: [], components: [], params: [], net: [], log: [], loading: [], toggle: [], select: [], play: [] };
   var responses = [];
+  var held = null;
+  var controller = opts.controller || 'full_start';
+  var cancel = null;
 
   function Reguest() {
     var live = true;
@@ -32,9 +35,13 @@ function makeEnv(opts) {
       self[method] = function (url, ok, err, post, params) {
         calls.net.push({ method: method, url: url, post: post, params: params });
         var r = responses.shift();
-        if (!live || !r) return;
-        if ('err' in r) err.apply(null, r.err);
-        else ok(r.ok);
+        function fire() {
+          if (!live || !r) return;
+          if ('err' in r) err.apply(null, r.err);
+          else ok(r.ok);
+        }
+        if (held) held.push(fire);
+        else fire();
       };
     });
   }
@@ -52,6 +59,16 @@ function makeEnv(opts) {
       addParam: function (p) { calls.params.push(p); defaults[p.param.name] = p.param.default; }
     },
     Noty: { show: function (t) { calls.noty.push(t); } },
+    Loading: {
+      start: function (c) { calls.loading.push('start'); cancel = c; },
+      stop: function () { calls.loading.push('stop'); }
+    },
+    Controller: {
+      enabled: function () { return { name: controller }; },
+      toggle: function (n) { controller = n; calls.toggle.push(n); }
+    },
+    Select: { show: function (o) { controller = 'select'; calls.select.push(o); } },
+    Player: { play: function (d) { calls.play.push(d); } },
     Reguest: Reguest
   };
 
@@ -70,6 +87,15 @@ function makeEnv(opts) {
     calls: calls,
     store: store,
     respond: function (r) { responses.push(r); },
+    // Requests made after hold() answer only on release(), like a slow network.
+    hold: function () { held = []; },
+    release: function () {
+      var list = held || [];
+      held = null;
+      list.forEach(function (fire) { fire(); });
+    },
+    cancelLoading: function () { cancel(); },
+    lastSelect: function () { return calls.select[calls.select.length - 1]; },
     // Card-screen root in the current `full_start_new` layout.
     cardRoot: function (html) {
       return $(html || '<div class="full-start-new">' +
