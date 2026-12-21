@@ -202,7 +202,7 @@
       }
     };
 
-    // --- sources (SPEC §3): search(card, ok(titles, auto), err), open(title, ok(voices), err) ---
+    // --- sources (SPEC §3): search(card, ok(titles, auto, level), err), open(title, ok(voices), err) ---
 
     var SEARCH_PAGE_SIZE = 10;
 
@@ -236,9 +236,8 @@
         var next = 0;
 
         function done() {
-          if (kind !== 'movie') return ok(found, null);
-          var m = core.matchFilms(found, card);
-          ok(m.titles, m.auto);
+          var m = kind === 'movie' ? core.matchFilms(found, card) : core.groupSeasons(found, card);
+          ok(m.titles, m.auto, m.level);
         }
 
         function step() {
@@ -286,27 +285,67 @@
 
     // --- flow ---
 
+    // The Programme plays a playlist item as is, so each item carries its own title and card.
+    function playItem(ctx, ep) {
+      var card = ctx.card;
+      return { title: (card.title || card.name || '') + ' — ' + ep.title, card: card };
+    }
+
+    function setStream(item, r) {
+      item.url = r.url;
+      if (r.quality) item.quality = r.quality;
+    }
+
+    // Lampa ignores every later lazy item until call() runs, so it runs on failure too.
+    function lazyUrl(item, ep) {
+      return function (call) {
+        ep.resolve(function (r) {
+          setStream(item, r);
+          call();
+        }, function (e) {
+          log('lazy resolve failed', ep.title, e && (e.code || e.status));
+          item.url = '';
+          call();
+        });
+      };
+    }
+
     function playEpisode(ctx, voice, ep) {
       runTask(ctx.menu, function (ok, err) { ep.resolve(ok, err); }, function (r) {
-        var card = ctx.card;
-        var data = { title: (card.title || card.name || '') + ' — ' + ep.title, url: r.url, card: card };
-        if (r.quality) data.quality = r.quality;
+        var data = playItem(ctx, ep);
+        setStream(data, r);
+        // The external Programme sees only data.playlist (string urls), the built-in one also Player.playlist.
+        var list = voice.episodes.length > 1 ? voice.episodes.map(function (e) {
+          var item = playItem(ctx, e);
+          if (e === ep) setStream(item, r);
+          else item.url = lazyUrl(item, e);
+          return item;
+        }) : null;
+        if (list) data.playlist = list;
         log('play', r.url);
         Lampa.Player.play(data);
+        if (list) Lampa.Player.playlist(list);
       });
     }
 
-    // Serial Episode level goes here; a film Voice has exactly one Episode.
+    // A film Voice has one Episode and plays at once.
     function chooseVoice(ctx, voice) {
-      playEpisode(ctx, voice, voice.episodes[0]);
+      if (voice.episodes.length === 1) return playEpisode(ctx, voice, voice.episodes[0]);
+      ctx.menu.push({
+        name: 'Серія',
+        items: voice.episodes.map(function (ep) { return { title: core.escapeHtml(ep.title), ep: ep }; }),
+        select: function (item) { playEpisode(ctx, voice, item.ep); }
+      });
     }
 
     function openTitle(ctx, title) {
       runTask(ctx.menu, function (ok, err) { ctx.source.open(title, ok, err); }, function (voices) {
+        ctx.title = title;
+        voices = core.orderVoices(voices);
         if (voices.length === 1) return chooseVoice(ctx, voices[0]);
         ctx.menu.push({
           name: 'Озвучка',
-          items: voices.map(function (v) { return { title: core.escapeHtml(v.name), voice: v }; }),
+          items: voices.map(function (v) { return { title: core.escapeHtml(core.voiceLabel(v)), voice: v }; }),
           select: function (item) { chooseVoice(ctx, item.voice); }
         });
       });
@@ -317,15 +356,15 @@
       var source = SOURCES.uakino;
       var ctx = { card: card, source: source, menu: makeMenu(returnController(), source.name) };
       log('open', card.id, card.title || card.name, netMode());
-      runTask(ctx.menu, function (ok, err) { source.search(card, ok, err); }, function (titles, auto) {
+      runTask(ctx.menu, function (ok, err) { source.search(card, ok, err); }, function (titles, auto, level) {
         if (!titles.length) {
           noty(core.errorText({ code: 'notfound' }));
           return ctx.menu.reshow();
         }
         if (auto) return openTitle(ctx, auto);
         ctx.menu.push({
-          name: 'Тайтл',
-          items: titles.map(function (t) { return { title: core.escapeHtml(core.titleLabel(t)), item: t }; }),
+          name: level || 'Тайтл',
+          items: titles.map(function (t) { return { title: core.escapeHtml(t.label || core.titleLabel(t)), item: t }; }),
           select: function (it) { openTitle(ctx, it.item); }
         });
       });
