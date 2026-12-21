@@ -425,7 +425,8 @@
     }
 
     function saveChoice(ctx, voice) {
-      var value = { source: ctx.source.id, studio: voice.studio, player: voice.player, t: new Date().getTime() };
+      var value = { source: ctx.source.id, studio: voice.studio, player: voice.player, title: ctx.title && ctx.title.id,
+        t: new Date().getTime() };
       Lampa.Storage.set(KEYS.choices, core.saveChoice(choices(), core.choiceKey(ctx.card), value));
     }
 
@@ -544,8 +545,10 @@
           return ctx.menu.reshow(true);
         }
         if (auto) return openTitle(ctx, auto, titles);
-        // Seasons and a Franchise are tabs; a Тайтл level is an ambiguous search and stays a menu.
-        if (core.cardKind(card) === 'serial' && level !== core.LEVEL.title) return openTitle(ctx, titles[0], titles);
+        // Seasons and a Franchise are tabs, the last watched opens; a Тайтл level is an ambiguous search and stays a menu.
+        if (core.cardKind(card) === 'serial' && level !== core.LEVEL.title) {
+          return openTitle(ctx, titles[core.resumeTab(titles, savedChoice(card))], titles);
+        }
         ctx.menu.push({
           name: level || core.LEVEL.title,
           items: titles.map(function (t) { return { title: core.escapeHtml(t.label || core.titleLabel(t)), item: t }; }),
@@ -590,6 +593,8 @@
       // last: any element focused last (a button, tab or card); zone: where it is.
       var last = null;
       var lastCard = null;
+      // The card "where I stopped" in the grid shown, focused when nothing else was.
+      var resume = null;
       var zone = 'grid';
       // Voices of the tabs opened on this screen, by tab index; gone with the screen.
       var opened = [];
@@ -644,8 +649,10 @@
         voiceBtn.text('Озвучка: ' + core.voiceName(voice));
         var meta = core.episodeMeta(ctx.title, voice);
         var backdrop = ctx.card.backdrop_path ? Lampa.Api.img(ctx.card.backdrop_path, 'w300') : '';
+        var percents = [];
         voice.episodes.forEach(function (ep) {
           var view = timeline(ctx, ep);
+          percents.push(view.percent);
           var el = $('<div class="uak-ep selector"><div class="uak-ep__img"></div><div class="uak-ep__num"></div>' + EYE +
             '<div class="uak-ep__body"><div class="uak-ep__name"></div><div class="uak-ep__meta"></div></div></div>');
           el.attr('data-uak-hash', view.hash).toggleClass('uak-ep--watched', core.watched(view.percent));
@@ -660,6 +667,7 @@
           el.on('hover:enter', function () { playEpisode(ctx, voice, ep); });
           grid.append(el);
         });
+        resume = grid.children()[voice.episodes.indexOf(core.resumeEpisode(voice, percents))];
       }
 
       // The bar redraws itself; the eye is ours.
@@ -747,8 +755,8 @@
         Lampa.Controller.add('content', {
           toggle: function () {
             Lampa.Controller.collectionSet(html);
-            // First visit: the first Episode, not the buttons above the grid.
-            focusOn(last || grid.find('.selector')[0]);
+            // First visit: the Episode where I stopped, not the buttons above the grid.
+            focusOn(last || resume);
           },
           left: function () { move('left', 'menu'); },
           right: function () { move('right'); },
@@ -757,7 +765,7 @@
             else move('up', 'head');
           },
           down: function () {
-            if (zone === 'tabs') focusOn(lastCard || grid.find('.selector')[0]);
+            if (zone === 'tabs') focusOn(lastCard || resume);
             else move('down');
           },
           back: function () { Lampa.Activity.backward(); }

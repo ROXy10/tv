@@ -52,6 +52,54 @@ test('voiceName (the «Озвучка: …» button): the uakino range dropped, 
   assert.equal(core.voiceName({}), '');
 });
 
+var SEASONS = [{ source: 'uakino', id: 5600, season: 1 }, { source: 'uakino', id: 5634, season: 3 }, { source: 'uakino', id: 5700, season: 5 }];
+
+test('resumeTab: the tab of the saved Title', function () {
+  assert.equal(core.resumeTab(SEASONS, { source: 'uakino', studio: 'kino', title: 5634, t: 1 }), 1);
+  assert.equal(core.resumeTab(SEASONS, { source: 'uakino', studio: 'kino', title: 5700, t: 1 }), 2);
+});
+
+test('resumeTab: no choice, an old choice without title, or a Title no longer among the tabs → the first tab', function () {
+  assert.equal(core.resumeTab(SEASONS, undefined), 0);
+  assert.equal(core.resumeTab(SEASONS, { source: 'uakino', studio: 'kino', player: 'ashdi', t: 1 }), 0);
+  assert.equal(core.resumeTab(SEASONS, { source: 'uakino', studio: 'kino', title: 9999, t: 1 }), 0);
+});
+
+test('resumeTab: a Title id saved from the other Source does not pick a tab', function () {
+  assert.equal(core.resumeTab(SEASONS, { source: 'anihub', studio: 'inari', title: 5634, t: 1 }), 0);
+});
+
+var E1 = { n: 1, title: 'Серія 1' };
+var E2 = { n: 2, title: 'Серія 2' };
+var E3 = { n: 3, title: 'Серія 3' };
+var VOICE = { name: 'Кіно (1-3)', episodes: [E1, E2, E3] };
+
+test('nextEpisode: the Episode after it in the same Voice; after the last, or one not in the Voice → null', function () {
+  assert.equal(core.nextEpisode(VOICE, E1), E2);
+  assert.equal(core.nextEpisode(VOICE, E2), E3);
+  assert.equal(core.nextEpisode(VOICE, E3), null);
+  assert.equal(core.nextEpisode(VOICE, { n: 1, title: 'Серія 1' }), null);
+});
+
+test('resumeEpisode: no progress → the first Episode', function () {
+  assert.equal(core.resumeEpisode(VOICE, [0, 0, 0]), E1);
+  assert.equal(core.resumeEpisode(VOICE, []), E1);
+});
+
+test('resumeEpisode: the last Episode with progress under 90 % → that Episode', function () {
+  assert.equal(core.resumeEpisode(VOICE, [100, 40, 0]), E2);
+  assert.equal(core.resumeEpisode(VOICE, [12, 0, 0]), E1);
+});
+
+test('resumeEpisode: the last Episode with progress watched (≥ 90 %) → the next one; the last of the tab → stays on it', function () {
+  assert.equal(core.resumeEpisode(VOICE, [100, 90, 0]), E3);
+  assert.equal(core.resumeEpisode(VOICE, [0, 0, 95]), E3);
+});
+
+test('resumeEpisode: the last Episode by order wins, not the most watched one', function () {
+  assert.equal(core.resumeEpisode(VOICE, [30, 100, 5]), E3);
+});
+
 test('episodeMeta: an AniHub Voice keeps «Студія · Плеєр»; a Title without a number is Season 1', function () {
   assert.equal(core.episodeMeta({ season: 2 }, { name: 'Inari · ashdi' }), 'Сезон 2 • Inari · ashdi');
   assert.equal(core.episodeMeta({ season: null }, { name: 'ashdi' }), 'Сезон 1 • ashdi');
