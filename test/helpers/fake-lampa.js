@@ -21,7 +21,7 @@ function makeEnv(opts) {
   var $ = jqueryFactory(dom.window);
   var store = Object.assign({}, opts.store);
   var defaults = {};
-  var calls = { noty: [], components: [], params: [], net: [], log: [], loading: [], toggle: [], select: [], play: [] };
+  var calls = { noty: [], components: [], params: [], net: [], log: [], loading: [], toggle: [], select: [], play: [], playlist: [] };
   var responses = [];
   var held = null;
   var controller = opts.controller || 'full_start';
@@ -68,7 +68,10 @@ function makeEnv(opts) {
       toggle: function (n) { controller = n; calls.toggle.push(n); }
     },
     Select: { show: function (o) { controller = 'select'; calls.select.push(o); } },
-    Player: { play: function (d) { calls.play.push(d); } },
+    Player: {
+      play: function (d) { calls.play.push(d); },
+      playlist: function (p) { calls.playlist.push(p); }
+    },
     Reguest: Reguest
   };
 
