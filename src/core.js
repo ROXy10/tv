@@ -413,6 +413,50 @@ var UAKCore = (function () {
     };
   }
 
+  // --- Voice rating (§4.4, §4.6) ---
+
+  /** voice_statsr.php body → [{ studio, share (%), views }]; [] when the site has too little data; null for any other body. */
+  function parseUakinoRating(html) {
+    var root = doc(html).querySelector('#dlevotespopupcontent');
+    if (!root) return null;
+    return toArray(root.querySelectorAll('.vote')).map(function (el) {
+      var m = /^(.*)\(([\d.]+)%\)$/.exec(text(el));
+      var num = /\bnum_(\d+)\b/.exec(el.parentNode.innerHTML);
+      return m && num ? { studio: studioKey(m[1]), share: parseFloat(m[2]), views: parseInt(num[1], 10) } : null;
+    }).filter(Boolean);
+  }
+
+  /** Voices with .rating from the rating entry of their Studio (AniHub subtitles share the dub's); input not mutated. */
+  function rateVoices(voices, rating) {
+    var by = {};
+    (rating || []).forEach(function (r) { by[r.studio] = r; });
+    return voices.map(function (v) {
+      var r = by[String(v.studio).replace(/:sub$/, '')];
+      return r ? copyOwn({ rating: r }, v) : v;
+    });
+  }
+
+  function decimal(x) {
+    return String(Math.round(x * 10) / 10).replace('.', ',');
+  }
+
+  // Up to millions of uakino views fit a short line.
+  function compact(n) {
+    function part(x) { return x < 10 ? decimal(x) : String(Math.round(x)); }
+    if (n < 1000) return String(n);
+    return n < 1e6 ? part(n / 1000) + ' тис.' : part(n / 1e6) + ' млн';
+  }
+
+  /** «★ 4,8 · 👁 179» (AniHub), «74,6 % · 👁 1 млн» (uakino share of viewers); '' without a rating. */
+  function ratingLabel(r) {
+    if (!r) return '';
+    var parts = [];
+    if (r.score != null) parts.push('★ ' + decimal(r.score));
+    if (r.share != null) parts.push(decimal(r.share) + ' %');
+    parts.push('👁 ' + compact(r.views));
+    return parts.join(' · ');
+  }
+
   // --- menu (§4.7) ---
 
   /** Ukrainian Voices first, then original / subtitles, each group in source order. */
@@ -817,6 +861,16 @@ var UAKCore = (function () {
     return { voices: voices, season: season || 1, skipped: skipped };
   }
 
+  /** dub-ratings body → [{ studio: slug, name, score (null without votes), votes, views }]; null when not that shape. */
+  function parseAnihubRating(body) {
+    var data = parseJson(body);
+    if (!data || !(data.items instanceof Array)) return null;
+    return data.items.map(function (r) {
+      return { studio: r.studio_slug || studioKey(r.studio_name), score: r.average == null ? null : r.average,
+        votes: r.votes || 0, views: r.viewers || 0 };
+    });
+  }
+
   // --- host and messages ---
 
   /** uak_host value → "https://host" without trailing slash; empty or unset → default. */
@@ -880,6 +934,9 @@ var UAKCore = (function () {
     parsePlaylist: parsePlaylist,
     parseTitlePage: parseTitlePage,
     otherPlayers: otherPlayers,
+    parseUakinoRating: parseUakinoRating,
+    rateVoices: rateVoices,
+    ratingLabel: ratingLabel,
     orderVoices: orderVoices,
     voiceLabel: voiceLabel,
     episodeMeta: episodeMeta,
@@ -912,6 +969,7 @@ var UAKCore = (function () {
     anihubTitles: anihubTitles,
     ANIHUB_PLAYERS: ANIHUB_PLAYERS,
     parseAnihubSources: parseAnihubSources,
+    parseAnihubRating: parseAnihubRating,
     hostOf: hostOf,
     urlHost: urlHost,
     rewriteHost: rewriteHost,

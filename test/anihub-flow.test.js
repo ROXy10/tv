@@ -409,18 +409,21 @@ test('A9: an auto-selected Title only in moonanime → "посилання на 
   assert.deepEqual(h.calls.toggle, ['full_start']);
 });
 
-test('§7: at most 4 AniHub requests per watch (IMDb empty → original → Ukrainian → episode-sources)', function () {
+test('§7: at most 5 AniHub requests per watch (IMDb empty → original → Ukrainian → episode-sources + dub-ratings)', function () {
   var h = boot();
   var card = Object.assign({}, FRIEREN, { original_name: 'Sousou no Frieren' });
   h.respond({ ok: EMPTY_ANIHUB });
   h.respond({ ok: EMPTY_ANIHUB });
   h.respond({ ok: fixture('anihub-search-name-frieren.json') });
   h.respond({ ok: fixture('anihub-episode-sources.json') });
+  h.rate({ ok: fixture('anihub-dub-ratings.json') });
   press(h, card);
   assert.equal(h.activeComponent(), 'uak_series');
   h.respond({ ok: fixture('ashdi-serial.html') });
   enter(h, 3);
-  assert.equal(anihubCalls(h).length, 4);
+  var all = anihubCalls(h).concat(h.calls.rating);
+  assert.equal(all.length, 5);
+  assert.ok(all.every(function (c) { return /anihub\.in\.ua/.test(c.url); }));
   assert.equal(h.calls.play.length, 1);
 });
 

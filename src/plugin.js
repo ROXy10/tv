@@ -64,13 +64,14 @@
     /**
      * The single network seam: ok(body) with the raw text, err({status, message}); status 0 = network/timeout.
      * Returns the Lampa.Reguest so a cancel can clear() it (that silences callbacks, it does not abort).
+     * opts.quiet keeps a failure out of the debug Noty (the Voice rating, §4.7).
      */
     function request(url, opts, ok, err) {
       var proxied = netMode() === 'proxy';
       var r = core.buildRequest(url, opts, proxied ? devProxy() : '');
       var net = new Lampa.Reguest();
       function fail(e) {
-        logStep('request failed', e.status, e.message, url);
+        (opts && opts.quiet ? log : logStep)('request failed', e.status, e.message, url);
         err(e);
       }
       log('request', r.post ? 'POST' : 'GET', url);
@@ -269,6 +270,46 @@
       return voices;
     }
 
+    // How long ready Voices wait for a late rating (§7); its request itself may run up to RATING_TIMEOUT.
+    var RATING_GRACE = 1500;
+    var RATING_TIMEOUT = 5000;
+
+    /**
+     * open(ok, err) and rate(ok(rating), err) run in parallel; ok gets the Voices rated (core.rateVoices).
+     * A failed, unparsable or late rating gives unrated Voices, console-only; an open failure is err as before.
+     */
+    function withRating(open, rate, ok, err) {
+      var voices = null;
+      var rating = null;
+      var waiting = true;
+      var done = false;
+      var timer = null;
+      function finish() {
+        if (done || !voices || waiting) return;
+        done = true;
+        ok(core.rateVoices(voices, rating));
+      }
+      function settle(r, why) {
+        if (!waiting) return;
+        if (why) log('rating skipped:', why);
+        waiting = false;
+        rating = r;
+        env.clearTimeout(timer);
+        finish();
+      }
+      open(function (v) {
+        voices = v;
+        if (waiting) timer = env.setTimeout(function () { settle(null, 'timeout'); }, RATING_GRACE);
+        finish();
+      }, function (e) {
+        done = true;
+        env.clearTimeout(timer);
+        err(e);
+      });
+      // Not after an open that already failed: nothing would show it.
+      if (!done) rate(function (r) { settle(r, r ? '' : 'unknown format'); }, function (e) { settle(null, 'HTTP ' + e.status); });
+    }
+
     function makeUakino() {
       function searchPage(q, kind, ok, err) {
         var host = uakHost();
@@ -313,8 +354,21 @@
         step();
       }
 
-      // playlists.php → on failure the Title page: player on it → xfield from data-xfname → ashdi iframe (§4.4).
+      // «Рейтинг озвучень» of the site's ShowVoiceStats(); without X-Requested-With it answers "error", without Origin 403.
+      function rate(title, ok, err) {
+        var host = uakHost();
+        srcRequest(host + '/engine/ajax/voice_statsr.php', { post: 'id=' + title.id + '&action=dostats', ajax: true, origin: host,
+          referer: core.rewriteHost(title.url, host), quiet: true, timeout: RATING_TIMEOUT }, function (html) {
+          ok(core.parseUakinoRating(html));
+        }, err);
+      }
+
       function open(title, ok, err) {
+        withRating(function (ok, err) { openVoices(title, ok, err); }, function (ok, err) { rate(title, ok, err); }, ok, err);
+      }
+
+      // playlists.php → on failure the Title page: player on it → xfield from data-xfname → ashdi iframe (§4.4).
+      function openVoices(title, ok, err) {
         var host = uakHost();
         var page = core.rewriteHost(title.url, host);
 
@@ -388,7 +442,19 @@
         step();
       }
 
+      // The site's per-Studio ★ and viewers (fetchDubRatings in its bundle), same key as episode-sources.
+      function rate(title, ok, err) {
+        srcRequest(core.ANIHUB_SITE + '/api/anime/' + title.id + '/dub-ratings',
+          { headers: { 'X-API-Key': core.anihubKey(new Date()) }, quiet: true, timeout: RATING_TIMEOUT }, function (body) {
+            ok(core.parseAnihubRating(body));
+          }, err);
+      }
+
       function open(title, ok, err) {
+        withRating(function (ok, err) { openVoices(title, ok, err); }, function (ok, err) { rate(title, ok, err); }, ok, err);
+      }
+
+      function openVoices(title, ok, err) {
         var url = core.ANIHUB_SITE + '/api/anime/' + title.id + '/episode-sources';
         srcRequest(url, { headers: { 'X-API-Key': core.anihubKey(new Date()) } }, function (body) {
           var r = core.parseAnihubSources(body);
@@ -508,6 +574,13 @@
       });
     }
 
+    // Select renders subtitle under the title, so the name stays as it was; a Voice without rating has none.
+    function voiceItem(v, selected) {
+      var item = { title: core.escapeHtml(core.voiceLabel(v)), voice: v, selected: selected };
+      if (v.rating) item.subtitle = core.escapeHtml(core.ratingLabel(v.rating));
+      return item;
+    }
+
     // tabs: the Titles the Series screen offers (Seasons, a Franchise); a serial Card never reaches the Voice menu.
     function openTitle(ctx, title, tabs) {
       runTask(ctx.menu, function (ok, err) { ctx.source.open(title, ok, err); }, function (voices) {
@@ -522,9 +595,7 @@
         var last = core.pickVoice(voices, savedChoice(ctx.card));
         ctx.menu.push({
           name: core.LEVEL.voice,
-          items: voices.map(function (v, i) {
-            return { title: core.escapeHtml(core.voiceLabel(v)), voice: v, selected: i === last };
-          }),
+          items: voices.map(function (v, i) { return voiceItem(v, i === last); }),
           select: function (item) { chooseVoice(ctx, item.voice); }
         });
       });
@@ -628,9 +699,7 @@
         var saved = core.pickVoice(ctx.voices, savedChoice(ctx.card));
         Lampa.Select.show({
           title: ctx.source.name + ' — ' + core.LEVEL.voice,
-          items: ctx.voices.map(function (v, i) {
-            return { title: core.escapeHtml(core.voiceLabel(v)), voice: v, selected: i === saved };
-          }),
+          items: ctx.voices.map(function (v, i) { return voiceItem(v, i === saved); }),
           onSelect: function (item) {
             draw(ctx, item.voice);
             last = voiceBtn[0];
@@ -656,7 +725,7 @@
         lastCard = null;
         shown = voice;
         grid.empty();
-        voiceBtn.text('Озвучка: ' + core.voiceName(voice));
+        voiceBtn.text(['Озвучка: ' + core.voiceName(voice), core.ratingLabel(voice.rating)].filter(Boolean).join(' · '));
         var meta = core.episodeMeta(ctx.title, voice);
         var backdrop = ctx.card.backdrop_path ? Lampa.Api.img(ctx.card.backdrop_path, 'w300') : '';
         var percents = [];
