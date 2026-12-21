@@ -25,6 +25,14 @@
 | `playlists-serial-single-voice.json` | 10458 | «Дюна 1 сезон» (2000) | 1 Озвучка «Кіно (1-3)», без `voice_crating` |
 | `playlists-anime.json` | 18290 | «Фрірен: після кінця пригоди 1 сезон» | 7 Озвучок (одна — «субтитри \| Робота Голосом»), 150 Серій |
 
+Сторінки Тайтлів (задача 10, 21.12.2026) — `GET <URL Тайтлу>`, `Accept-Language: uk,en;q=0.8`. Без `Accept-Language` Cloudflare відповідає 403 з челенджем «Just a moment...», з ним — 200 (`User-Agent` значення не має: `okhttp/4.12.0` теж 200).
+
+| Файл | URL | Що всередині |
+|---|---|---|
+| `title-film.html` | `https://uakino.best/filmy/genre-action/20673-dyuna-chastina-druga.html` | порожній `div.playlists-ajax[data-xfname="playlist"][data-news_id="20673"]`, трейлер `iframe#pre-trailer` (YouTube), `playlist_iframe_suffix = 'geoblock=ua&'` |
+| `title-serial.html` | `https://uakino.best/animeukr/anime-series/18290-frren-pslya-kncya-prigodi-1-sezon.html` | те саме для серіалу (`data-news_id="18290"`), `playlist_iframe_suffix = ''` |
+| `title-film-iframe.html` | `https://uakino.best/filmy/genre_comedy/8131-kompyuter-v-krosvkah.html` | фільм без `playlists.php` (`{"success":false,"message":"ERR_NOT_DATA"}`): без `playlists-ajax`, Плеєр — `iframe#pre-ashdivip[src="https://ashdi.vip/vod/312277"]`, Озвучка — у `.film-info` «Озвучення:» |
+
 ## ashdi
 
 `GET https://ashdi.vip/vod/<N>`, `Referer: https://uakino.best/`. curl потребував `-k`: ланцюжок сертифіката `ashdi.vip` закінчується коренем, якого немає в trust store macOS (SPEC §11 п. 8); сам сертифікат — `CN=*.ashdi.vip`, видавець SSL.com.
@@ -60,4 +68,4 @@
 
 ## Не в git
 
-`fixtures/site/` і `fixtures/fenix-js/` (у `.gitignore`) — завантажені JS-бандли й сторінки для дослідження: JS AniHub із сіллю, `player.js` uakino, сторінки Тайтлів uakino, отримані curl'ом. Сторінки Тайтлів (`title-film.html`, `title-serial.html`) збирає задача 10.
+`fixtures/site/` і `fixtures/fenix-js/` (у `.gitignore`) — завантажені JS-бандли й сторінки для дослідження: JS AniHub із сіллю, `player.js` uakino, сторінки Тайтлів uakino, отримані curl'ом задачею 01.

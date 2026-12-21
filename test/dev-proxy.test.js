@@ -5,6 +5,7 @@ var http = require('node:http');
 var fs = require('node:fs');
 var os = require('node:os');
 var path = require('node:path');
+var zlib = require('node:zlib');
 var devProxy = require('../tools/dev-proxy.js');
 
 function listen(server) {
@@ -24,6 +25,10 @@ function upstream() {
       if (req.url === '/403') { res.writeHead(403, { 'Content-Type': 'text/html' }); return res.end('cf block'); }
       if (req.url === '/redirect') { res.writeHead(302, { Location: '/final' }); return res.end(); }
       if (req.url === '/final') { res.writeHead(200); return res.end('landed'); }
+      if (req.url === '/gzip') {
+        res.writeHead(200, { 'Content-Type': 'text/html', 'Content-Encoding': 'gzip' });
+        return res.end(zlib.gzipSync('<p>стиснуто</p>'));
+      }
       if (req.url === '/huge') { res.writeHead(200, { 'Content-Length': String(3 * 1024 * 1024) }); return res.end(Buffer.alloc(3 * 1024 * 1024)); }
       res.writeHead(200, { 'Content-Type': 'application/json' });
       res.end(JSON.stringify({ ok: true }));
@@ -118,6 +123,14 @@ test('redirects are followed like the native client does', async function (t) {
   var res = await fetch(via(s, s.upBase + '/redirect'));
   assert.equal(res.status, 200);
   assert.equal(await res.text(), 'landed');
+});
+
+test('a gzip upstream body reaches the browser decoded, without Content-Encoding', async function (t) {
+  var s = await setup(t);
+  var res = await fetch(via(s, s.upBase + '/gzip'));
+  assert.equal(res.status, 200);
+  assert.equal(res.headers.get('content-encoding'), null);
+  assert.equal(await res.text(), '<p>стиснуто</p>');
 });
 
 test('Content-Length over 2 MiB becomes the native "[Response too large, skipped]" body', async function (t) {

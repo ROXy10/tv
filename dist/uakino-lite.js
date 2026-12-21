@@ -345,6 +345,60 @@ var UAKCore = (function () {
     return voices.length ? voices : null;
   }
 
+  // --- uakino: Title page fallback (§4.4) ---
+
+  function otherFiles(root) {
+    return toArray(root.querySelectorAll('[data-file]')).map(function (li) {
+      return abs(li.getAttribute('data-file'));
+    }).filter(function (file) { return file && !playerOf(file); });
+  }
+
+  /** playlists.php body → data-file URLs of players other than ashdi, which the parsers skip. */
+  function otherPlayers(body) {
+    var data;
+    try {
+      data = JSON.parse(body);
+    } catch (e) {
+      return [];
+    }
+    return data && data.response ? otherFiles(doc(data.response)) : [];
+  }
+
+  function infoValue(root, label) {
+    var rows = toArray(root.querySelectorAll('.film-info .fi-item'));
+    for (var i = 0; i < rows.length; i++) {
+      if (text(rows[i].querySelector('.fi-label')) === label) return text(rows[i].querySelector('.fi-desc'));
+    }
+    return '';
+  }
+
+  /** Title page → { player, xfield, iframe, others }; see SPEC §4.4 for the order the plugin tries them in. */
+  function parseTitlePage(html) {
+    var root = doc(html);
+    var name = infoValue(root, 'Озвучення:') || 'ashdi';
+    var frames = toArray(root.querySelectorAll('iframe'));
+    var iframe = [];
+    var others = [];
+    for (var i = 0; i < frames.length; i++) {
+      var src = abs(frames[i].getAttribute('src') || frames[i].getAttribute('data-src'));
+      var id = frames[i].getAttribute('id') || '';
+      if (playerOf(src)) iframe.push(voice(name, [{ n: 1, title: name, file: src }]));
+      // Player iframes are id="pre-<host>" (pre-ashdivip); pre-trailer is the YouTube trailer.
+      else if (id.indexOf('pre-') === 0 && id !== 'pre-trailer') others.push(src);
+    }
+    var box = root.querySelector('.playlists-ajax[data-xfname]');
+    var xfname = box ? box.getAttribute('data-xfname') : '';
+    var prepared = root.querySelector('.playlists-player');
+    // Through parsePlaylist itself, so the page follows every playlist layout it knows.
+    var player = prepared ? parsePlaylist(JSON.stringify({ success: true, response: prepared.outerHTML })) : null;
+    return {
+      player: player,
+      xfield: !player && xfname && xfname !== 'playlist' ? xfname : null,
+      iframe: iframe.length ? iframe : null,
+      others: prepared ? others.concat(otherFiles(prepared)) : others
+    };
+  }
+
   // --- menu (§4.7) ---
 
   /** Ukrainian Voices first, then original / subtitles, each group in source order. */
@@ -434,6 +488,8 @@ var UAKCore = (function () {
     mergeTitles: mergeTitles,
     studioKey: studioKey,
     parsePlaylist: parsePlaylist,
+    parseTitlePage: parseTitlePage,
+    otherPlayers: otherPlayers,
     orderVoices: orderVoices,
     voiceLabel: voiceLabel,
     quality: quality,
@@ -653,6 +709,7 @@ if (typeof module !== 'undefined' && module.exports) module.exports = UAKCore;
     // --- sources (SPEC §3): search(card, ok(titles, auto, level), err), open(title, ok(voices), err) ---
 
     var SEARCH_PAGE_SIZE = 10;
+    var ACCEPT_LANGUAGE = 'uk,en;q=0.8';
 
     function makeUakino() {
       function uakErr(err) {
@@ -713,17 +770,54 @@ if (typeof module !== 'undefined' && module.exports) module.exports = UAKCore;
         };
       }
 
+      function logOthers(urls) {
+        for (var i = 0; i < urls.length; i++) log('skipped: player not supported', urls[i]);
+      }
+
+      // playlists.php → on failure the Title page: player on it → xfield from data-xfname → ashdi iframe (§4.4).
       function open(title, ok, err) {
         var host = uakHost();
-        var url = host + '/engine/ajax/playlists.php?news_id=' + title.id + '&xfield=playlist&time=' + new Date().getTime();
-        srcRequest(url, { ajax: true, referer: core.rewriteHost(title.url, host) }, function (body) {
-          var voices = core.parsePlaylist(body);
-          if (!voices) return err({ code: 'playlist' });
+        var page = core.rewriteHost(title.url, host);
+
+        function done(voices) {
           for (var i = 0; i < voices.length; i++) {
             voices[i].episodes = voices[i].episodes.map(function (ep) { return episode(ep, host + '/'); });
           }
           ok(voices);
-        }, uakErr(err));
+        }
+
+        function noPlaylist() {
+          err({ code: 'playlist' });
+        }
+
+        function playlist(xfield, fail) {
+          var url = host + '/engine/ajax/playlists.php?news_id=' + title.id + '&xfield=' + encodeURIComponent(xfield) +
+            '&time=' + new Date().getTime();
+          srcRequest(url, { ajax: true, referer: page }, function (body) {
+            logOthers(core.otherPlayers(body));
+            var voices = core.parsePlaylist(body);
+            if (voices) done(voices);
+            else fail();
+          }, function () { fail(); });
+        }
+
+        function titlePage() {
+          log('playlist empty, trying the Title page', page);
+          // Without Accept-Language Cloudflare answers Title pages with a challenge (403).
+          srcRequest(page, { referer: host + '/', headers: { 'Accept-Language': ACCEPT_LANGUAGE } }, function (html) {
+            var p = core.parseTitlePage(html);
+            logOthers(p.others);
+            if (p.player) return done(p.player);
+            if (p.xfield) return playlist(p.xfield, function () { return p.iframe ? done(p.iframe) : noPlaylist(); });
+            if (p.iframe) return done(p.iframe);
+            noPlaylist();
+          }, function (e) {
+            log('Title page failed', e.status);
+            noPlaylist();
+          });
+        }
+
+        playlist('playlist', titlePage);
       }
 
       return { name: 'UAKino', search: search, open: open };

@@ -1,9 +1,15 @@
 # ТЗ: плагін UAKino Lite для Lampa
 
-**Версія:** 1.6 · 21.12.2026
+**Версія:** 1.7 · 21.12.2026
 **Призначення:** особистий плагін для Lampa на Android TV. Він знаходить фільм або серіал на uakino та на AniHub (лише аніме), дає вибрати Озвучку й Серію і запускає відтворення. Жодних сторонніх серверів.
 **Терміни:** [GLOSSARY.md](GLOSSARY.md) (Картка, Екран Картки, Джерело, Джерело за замовчуванням, Тайтл, Франшиза, Сезон, Студія, Озвучка, Серія, Плеєр, Програвач).
 **Рішення:** [docs/adr/](docs/adr/) і журнал у §12.
+
+**Що змінилося від 1.6** (задача 10, сторінки Тайтлів uakino curl'ом):
+- §4.4: запасний варіант — звичайний шлях для фільмів: 22 з 35 фільмів вибірки не мають `playlists.php` (`ERR_NOT_DATA`) і показують `iframe#pre-ashdivip` на сторінці; сторінку Тайтлу Cloudflare віддає лише з `Accept-Language`; назва Озвучки — з «Озвучення:»; помилка мережі `playlists.php` теж веде на сторінку;
+- §4.4: Плеєри інших хостів — `data-file` і `iframe[id^="pre-"]` (крім `pre-trailer`), пропускаються з логом під `uak_debug`;
+- §8.2: dev-проксі ходить у мережу через глобальний `fetch` (Cloudflare не пускав `node:https`), у пісочниці Claude — з `NODE_USE_ENV_PROXY=1`;
+- §11 п. 5 і 6 закрито.
 
 **Що змінилося від 1.5** (задача 05, серіал uakino):
 - §3: `search` віддає `ok(titles, auto, level)` — назву рівня меню («Сезон» / «Тайтл»); Тайтл може мати `label` (текст пункту меню);
@@ -238,7 +244,7 @@ do=search&subaction=search&story=<urlencoded>
 
 ### 4.4. uakino: плейлист Тайтлу (`open`)
 
-Обґрунтування — ADR 0002. Сторінку Тайтлу не завантажуємо:
+Обґрунтування — ADR 0002. Спершу — `playlists.php`, без сторінки Тайтлу:
 ```
 GET {host}/engine/ajax/playlists.php?news_id=<id>&xfield=playlist&time=<Date.now()>
 X-Requested-With: XMLHttpRequest      ← єдиний обов'язковий заголовок
@@ -259,13 +265,20 @@ Referer: <URL Тайтлу>                 ← не обов'язковий, а
   - у фільмах — абсолютні `https://ashdi.vip/vod/N`.
   - Сайт додає до URL Плеєра `?geoblock=ua&` (`playlist_iframe_suffix`). Плагін цього **не робить**: з цим параметром ashdi поза Україною віддає сторінку «Плеєр недоступний для перегляду в цій країні» замість Плеєра.
 - `original = true`, якщо в назві Озвучки є «субтитри» або «оригінал» **без урахування регістру**: у фікстурі `anime` Озвучка називається «субтитри | Робота Голосом (1-5)».
-- `success != true`, порожній плейлист або помилка мережі ведуть до запасного варіанта: GET сторінки Тайтлу. На сторінках у фікстурах (21.12.2026) iframe ashdi немає: Плеєр — це `div.playlists-ajax[data-news_id][data-xfname]`, який сайт сам наповнює через той самий `playlists.php`. Тому запасний варіант:
-  1. якщо всередині вже є `.playlists-player` (атрибут `data-uk-prepared`), розбираємо його тим самим парсером;
-  2. якщо `data-xfname` ≠ `playlist`, повторюємо `playlists.php` з `xfield=<data-xfname>`;
-  3. інакше шукаємо `iframe[src*="ashdi"]`, `iframe[data-src*="ashdi"]`.
-  Якщо Cloudflare віддасть 403 або нічого не знайдено, показуємо «плейлист не отримано».
+**Запасний варіант: сторінка Тайтлу.** `success != true` (зокрема `{"success":false,"message":"ERR_NOT_DATA"}`), порожній плейлист або помилка мережі ведуть до GET сторінки Тайтлу (URL з пошуку, переписаний на `uak_host`).
+- Це не рідкість: 21.12.2026 з 35 фільмів вибірки 22 не мали `playlists.php` (переважно нові й перезалиті, «Старий плеєр … змінено на новий плеєр»), а серіали й аніме (10 з 10) мали (§11 п. 5).
+- Запит: `Accept-Language: uk,en;q=0.8` **обов'язковий** — без нього Cloudflare відповідає 403 з челенджем «Just a moment...» (пошук і `playlists.php` пропускає і без нього). `Referer: {host}/`. `User-Agent` значення не має.
+- Сторінки бувають двох видів (фікстури `title-film.html`, `title-serial.html`, `title-film-iframe.html`):
+  - з `div.playlists-ajax[data-news_id][data-xfname]` — порожнім, сайт сам наповнює його через той самий `playlists.php` (`xfield=<data-xfname>`, `time=<dle_edittime>`); iframe Плеєра немає;
+  - без `playlists-ajax`, з `<iframe id="pre-ashdivip" src="https://ashdi.vip/vod/N">` у `.full-text` (без `geoblock=ua`). Там же `iframe#pre-trailer` — трейлер YouTube.
+- Порядок (`parseTitlePage` у `core.js`):
+  1. якщо в сторінці вже є `.playlists-player` (сайт ставить `data-uk-prepared`), розбираємо його тим самим парсером, що й відповідь `playlists.php`;
+  2. якщо `data-xfname` ≠ `playlist`, повторюємо `playlists.php` з `xfield=<data-xfname>`; якщо й він порожній — крок 3;
+  3. `iframe[src*="ashdi"]` / `iframe[data-src*="ashdi"]` → одна Озвучка з однією Серією. Назва Озвучки — `.film-info .fi-item`, де `.fi-label` = «Озвучення:», значення `.fi-desc` («багатоголосий закадровий | LeDoyen»); якщо його немає — «ashdi».
+- 403 від Cloudflare, будь-яка інша помилка сторінки або нічого не знайдено → «плейлист не отримано». Кроки 1–2 у вибірці не траплялися (усі `data-xfname="playlist"`, жодного `data-uk-prepared`), але JS сайту (`templates/uakino/playlists/player.js`) їх підтримує.
+- Часті GET сторінок Cloudflare обмежує: ≈15 сторінок за ≈15 с → 429. Плагін робить не більше однієї сторінки на `open`.
 
-Плеєр для `ashdi.vip` — `ashdi`. Інші хости в v1 не підтримуються: такі Серії пропускаємо, і в debug це логується. У фікстурах трапляється лише `ashdi.vip`.
+Плеєр для `ashdi.vip` — `ashdi`. Інші хости в v1 не підтримуються: такі Серії пропускаємо, а під `uak_debug` логуємо `skipped: player not supported <url>`. Інший Плеєр — це `data-file` не на `ashdi.vip` (у `playlists.php` чи в Плеєрі на сторінці) або `iframe[id^="pre-"]` на сторінці, крім `pre-trailer` (id Плеєра має вигляд `pre-<хост без крапок>`). 21.12.2026 у 45 Тайтлах (571 `data-file` і 19 iframe) траплявся лише `ashdi.vip` (§11 п. 6).
 
 ### 4.5. AniHub: пошук (`search`)
 
@@ -491,7 +504,7 @@ Lampa.Player.playlist(items);
 |---|---|---|
 | `search-dune-uk.html`, `search-dune-uk-p2.html`, `search-dune-en.html`, `search-walking-dead.html`, `search-walking-dead-p2.html` | POST пошуку uakino | §4.2 |
 | `playlists-{film,serial,serial-single-voice,anime}.json` | `playlists.php` | §4.4 |
-| `title-film.html`, `title-serial.html` | сторінки Тайтлів uakino (задача 10; curl теж отримує, §11 п. 5) | §4.4 запасний варіант, §11 п. 5 |
+| `title-film.html`, `title-serial.html`, `title-film-iframe.html` | сторінки Тайтлів uakino, curl з `Accept-Language` (задача 10) | §4.4 запасний варіант, §11 п. 5 |
 | `anihub-openapi.json`, `anihub-search-imdb-{frieren,aot,your-name}.json`, `anihub-search-name-{frieren,aot,your-name}.json` | `dev.anihub.in.ua/openapi.json`, `api.anihub.in.ua/anime` | §4.5 |
 | `anihub-episode-sources.json` | `episode-sources` з ключем | §4.6 |
 | `ashdi-serial.html`, `ashdi-film.html` | `ashdi.vip/vod/N` | §4.8 |
@@ -523,7 +536,9 @@ SPEC.md  GLOSSARY.md  docs/adr/
 - поводиться як native: іде за редиректами, `User-Agent` за замовчуванням `Mozilla/5.0`, `Content-Length` > 2 МіБ → тіло `[Response too large, skipped]`, мережева помилка → розірване з'єднання (у браузері `status 0`);
 - також роздає `dist/uakino-lite.js` (перечитує на кожен запит).
 
-Запуск: `npm run dev` (або `node tools/dev-proxy.js [port]`). У веб-Lampa в консолі виконати `Lampa.Storage.set('uak_dev_proxy', 'http://127.0.0.1:8787/')` → розширення `http://127.0.0.1:8787/uakino-lite.js`. На TV проксі не використовується.
+Запити вгору йдуть через глобальний `fetch` Node, а не `node:https`: на пошук uakino через `node:https` Cloudflare відповідав 403 (`cf-mitigated: challenge`), тоді як `fetch` і curl з тими самими заголовками отримують 200 (перевірено 21.12.2026). `fetch` сам розпаковує gzip (тому `Content-Encoding` браузеру не передається) і, якщо плагін не надіслав `Accept-Language`, додає `Accept-Language: *`. Через це dev-проксі пропускає сторінки Тайтлів і без заголовка плагіна, а native — ні (§4.4): тест на `Accept-Language` — юніт-тест плагіна, не dev.
+
+Запуск: `npm run dev` (або `node tools/dev-proxy.js [port]`). У пісочниці Claude Code Node без проксі пісочниці не резолвить зовнішні хости (`ENOTFOUND`), тож запуск — `env NODE_USE_ENV_PROXY=1 node tools/dev-proxy.js`. У веб-Lampa в консолі виконати `Lampa.Storage.set('uak_dev_proxy', 'http://127.0.0.1:8787/')` → розширення `http://127.0.0.1:8787/uakino-lite.js`. На TV проксі не використовується.
 
 ### 8.3. Тести на фікстурах
 Обов'язкові юніт-тести `core.js`:
@@ -537,6 +552,7 @@ SPEC.md  GLOSSARY.md  docs/adr/
   - аніме із сімома Озвучками, одна з яких — «субтитри | …» (`original`, регістр не важить);
   - пропуск `voice_crating`;
   - `//` → `https:`;
+- `parseTitlePage` + `otherPlayers`: iframe ashdi з назвою з «Озвучення:», порожній `playlists-ajax` → нічого, `data-xfname` ≠ `playlist` → xfield, Плеєр на сторінці → як `parsePlaylist`, інші Плеєри → у лог;
 - `parseAnihubSources`: пари студія × Плеєр, без moonanime, `original` для fenix не-dub і для ashdi `voice_type: 'subtitles'`, `studio` = `studio_slug`;
 - `extractAshdiFile`, `quality`, `parseFenixPage`, `fenixStreamUrl`;
 - `sha256hex`: вектори NIST + ключ AniHub для фіксованої дати;
@@ -550,7 +566,7 @@ SPEC.md  GLOSSARY.md  docs/adr/
 
 | Задача | Як |
 |---|---|
-| Фікстури, які curl не отримує (сторінки Тайтлів uakino, нові плейлисти, сторінки ashdi/fenix) | Claude відкриває сторінку у вкладці, читає DOM або відповідь із Network і зберігає її у `fixtures/` |
+| Фікстури, які curl не отримує (станом на 21.12.2026 таких немає: сторінки Тайтлів uakino curl отримує з `Accept-Language`, §4.4) | Claude відкриває сторінку у вкладці, читає DOM або відповідь із Network і зберігає її у `fixtures/` |
 | Перевірка селекторів після змін на сайті | Claude відкриває пошук або Тайтл і звіряє DOM із парсерами `core.js` |
 | Наскрізна перевірка плагіна | `tools/dev-proxy.js` запущено → Claude відкриває веб-Lampa, задає `uak_dev_proxy`, додає розширення `http://127.0.0.1:8787/uakino-lite.js` і проходить §9, крім пунктів, що вимагають TV. Потім читає `console` (`UAK:`) і Noty |
 | Регресія після правок | після `npm run build` той самий прогін T1–T8, T12–T15, A1–A5, A7–A9 у браузері |
@@ -621,8 +637,8 @@ SPEC.md  GLOSSARY.md  docs/adr/
 2. Чи пропускає Cloudflare uakino `native()`-запит з `Origin` для пошуку. З curl пропускав (21.12.2026), без `Origin` — 403.
 3. Чи грає Android TV fenix 1080p у HEVC, а якщо ні — чи перемикається Lampa на 480p AVC з master. Master fenix (21.12.2026): 1080p `hvc1` + 480p `avc1`; окремий `cast_avc_url` (`master_avc.m3u8`) — лише 480p.
 4. Яка versionCode встановленого APK і чи поводиться `httpReq` так, як у `yumata/rabbit` HEAD.
-5. Чи бувають на uakino фільми без `playlists.php` (лише iframe на сторінці). Перевіряє задача 10 (§8.4): зберігає `title-film.html` і `title-serial.html` у фікстури. 21.12.2026 curl отримав сторінки Тайтлів без Cloudflare-челенджу (200, фільм 20673 і серіал 18290); iframe ashdi на них немає, лише `div.playlists-ajax[data-news_id][data-xfname="playlist"]`, який JS сайту наповнює з `playlists.php` (§4.4). Тож задача 10 може зібрати ці фікстури й curl.
-6. Чи є на uakino Плеєри, крім ashdi. У збережених плейлистах (21.12.2026: 4 Тайтли, 179 посилань) були лише ashdi. Перевіряє Claude через браузер на кількох сторінках Тайтлів.
+5. ~~Чи бувають на uakino фільми без `playlists.php` (лише iframe на сторінці).~~ **Так, і часто** (задача 10, curl 21.12.2026, 45 Тайтлів з головної й розділів `/filmy/`, `/seriesss/`, `/animeukr/`): 22 з 35 фільмів відповідають `playlists.php` `{"success":false,"message":"ERR_NOT_DATA"}`, а на сторінці мають `iframe#pre-ashdivip` з `https://ashdi.vip/vod/N` і жодного `playlists-ajax` (перевірено 19 сторінок із 22, решта впиралась у 429). Серед них багато нових і перезалитих («Старий плеєр … змінено на новий плеєр»). Серіали й аніме — 10 з 10 з `playlists.php`. `data-xfname` ≠ `playlist` і `data-uk-prepared` не траплялися. Запасний варіант §4.4 це покриває.
+6. ~~Чи є на uakino Плеєри, крім ashdi.~~ **Ні** (задача 10, та сама вибірка): 571 `data-file` у плейлистах і 19 iframe Плеєра на сторінках — усі на `ashdi.vip`. Id iframe `pre-ashdivip` натякає на схему `pre-<хост>` для інших Плеєрів; такі Серії пропускаються з логом (§4.4).
 7. Чи збігаються номери сезонів uakino (`N сезон`) і `season_number` AniHub для спільного прогресу.
 8. Чи довіряє Android TV сертифікату `ashdi.vip`. Його видав «SSL.com TLS Issuing RSA CA R1», а ланцюжок закінчується коренем, якого немає в `/etc/ssl/cert.pem` macOS: curl 21.12.2026 без `-k` відмовив («self signed certificate in certificate chain»). Якщо `native()` на TV відповідає status 0 на ashdi — причина, ймовірно, тут.
 9. Фікстури зібрано з IP поза Україною (Cloudflare colo VIE). Заблоковано лише ashdi з `?geoblock=ua` (§4.4); з українського IP відповіді можуть відрізнятися (наприклад, трейлер замість фільму, v1.1).
@@ -682,3 +698,7 @@ SPEC.md  GLOSSARY.md  docs/adr/
 | Розмір dist | ≤ 60 КБ без мінімізації, бо 30 КБ не вміщує AniHub/fenix/sha256 |
 | Назва рівня Тайтлів (задача 05) | `search` віддає її третім аргументом (`'Сезон'` / `'Тайтл'`), пункт — з `Title.label`: меню не знає про Джерело |
 | Рік відкинув усі Сезони (задача 05) | меню «Тайтл» з усіх результатів, як для фільму, а не «нічого не знайдено» |
+| Порядок для фільмів без `playlists.php` (задача 10) | лишається «спершу `playlists.php`, потім сторінка Тайтлу» (ADR 0002): сторінка в 10–100 разів важча за плейлист |
+| Назва Озвучки з iframe (задача 10) | «Озвучення:» зі сторінки, інакше «ashdi» |
+| Помилка сторінки Тайтлу (задача 10) | будь-яка (403, мережа, 429) → «плейлист не отримано» |
+| Dev-проксі (задача 10) | глобальний `fetch` замість `node:https` |
