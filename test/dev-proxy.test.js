@@ -39,7 +39,7 @@ function upstream() {
 
 async function setup(t) {
   var dir = fs.mkdtempSync(path.join(os.tmpdir(), 'uak-proxy-'));
-  var dist = path.join(dir, 'uakino-lite.js');
+  var dist = path.join(dir, 'rkino.js');
   fs.writeFileSync(dist, '/* plugin */');
   var up = upstream();
   var upBase = await listen(up.server);
@@ -140,9 +140,9 @@ test('Content-Length over 2 MiB becomes the native "[Response too large, skipped
   assert.equal(await res.text(), '[Response too large, skipped]');
 });
 
-test('serves the built plugin at /uakino-lite.js', async function (t) {
+test('serves the built plugin at /rkino.js', async function (t) {
   var s = await setup(t);
-  var res = await fetch(s.base + '/uakino-lite.js');
+  var res = await fetch(s.base + '/rkino.js');
   assert.equal(res.status, 200);
   assert.match(res.headers.get('content-type'), /javascript/);
   assert.equal(res.headers.get('access-control-allow-origin'), '*');

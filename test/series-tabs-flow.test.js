@@ -189,7 +189,7 @@ test('a tab that fails → Noty, the previous tab and its grid stay; the loader 
   h.respond({ ok: '{"success":false,"message":"ERR_NOT_DATA"}' });
   h.respond({ err: [{ status: 403, message: 'request error: 403' }] });
   openTab(h, 1);
-  assert.deepEqual(h.calls.noty, ['UAKino: плейлист не отримано']);
+  assert.deepEqual(h.calls.noty, ['RKino: плейлист не отримано']);
   assert.deepEqual(h.calls.loading.slice(loading), ['start', 'stop']);
   assert.equal(h.activeComponent(), 'uak_series');
   assert.equal(active(h), 'Сезон 1');

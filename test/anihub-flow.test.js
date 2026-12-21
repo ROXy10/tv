@@ -171,7 +171,7 @@ test('429 from fenix → "ліміт серій" Noty, the screen stays with no 
   h.respond({ ok: fixture('fenix-player.html') });
   h.respond({ err: [{ status: 429, message: 'request error: 429' }] });
   enter(h, 1);
-  assert.deepEqual(h.calls.noty, ['UAKino: fenix: ліміт серій, спробуйте пізніше або інший плеєр']);
+  assert.deepEqual(h.calls.noty, ['RKino: fenix: ліміт серій, спробуйте пізніше або інший плеєр']);
   assert.equal(h.activeComponent(), 'uak_series');
   assert.equal(h.calls.play.length, 0);
   loaderBalanced(h);
@@ -182,7 +182,7 @@ test('a fenix page without tokens → "посилання на відео не �
   toFenixEpisodes(h);
   h.respond({ ok: '<html><body>Episode is unavailable</body></html>' });
   enter(h, 1);
-  assert.deepEqual(h.calls.noty, ['UAKino: посилання на відео не знайдено']);
+  assert.deepEqual(h.calls.noty, ['RKino: посилання на відео не знайдено']);
   assert.equal(h.calls.net.length, 3);
   assert.equal(h.calls.play.length, 0);
 });
@@ -193,7 +193,7 @@ test('an episode API answer without hls_master_url → "посилання на 
   h.respond({ ok: fixture('fenix-player.html') });
   h.respond({ ok: '{"episode":{}}' });
   enter(h, 1);
-  assert.deepEqual(h.calls.noty, ['UAKino: посилання на відео не знайдено']);
+  assert.deepEqual(h.calls.noty, ['RKino: посилання на відео не знайдено']);
 });
 
 test('a non-JSON 200 from the episode API → "посилання на відео не знайдено", not the network text', function () {
@@ -202,7 +202,7 @@ test('a non-JSON 200 from the episode API → "посилання на віде�
   h.respond({ ok: fixture('fenix-player.html') });
   h.respond({ ok: '<html><body>Bad Gateway</body></html>' });
   enter(h, 1);
-  assert.deepEqual(h.calls.noty, ['UAKino: посилання на відео не знайдено']);
+  assert.deepEqual(h.calls.noty, ['RKino: посилання на відео не знайдено']);
   loaderBalanced(h);
 });
 
@@ -235,7 +235,7 @@ test('§6: an AniHub link off the Player host is never requested and is logged u
     { episode_number: 1, url: 'https://evil.example/vod/77' }] }]) });
   press(h, YOUR_NAME);
   assert.deepEqual(h.calls.noty.filter(function (t) { return /не знайдено/.test(t); }),
-    ['UAKino: посилання на відео не знайдено']);
+    ['RKino: посилання на відео не знайдено']);
   assert.equal(h.calls.net.length, 2);
   assert.ok(h.calls.log.some(function (args) {
     return args.join(' ') === 'UAK: skipped: player not supported https://evil.example/vod/77';
@@ -250,7 +250,7 @@ test('A4 + A11: not on AniHub → switch to UAKino replaces the stack; Back → 
   assert.equal(h.calls.net[0].url, 'https://api.anihub.in.ua/anime?search=Dune%3A%20Part%20Two&page_size=20');
   assert.equal(h.calls.net[1].url,
     'https://api.anihub.in.ua/anime?search=' + encodeURIComponent('Дюна: Частина друга') + '&page_size=20');
-  assert.deepEqual(h.calls.noty, ['UAKino: нічого не знайдено']);
+  assert.deepEqual(h.calls.noty, ['RKino: нічого не знайдено']);
   assert.equal(h.lastSelect().title, 'AniHub — Тайтл');
   assert.deepEqual(titles(h.lastSelect()), [TO_UAKINO]);
 
@@ -381,7 +381,7 @@ test('A7: 429 from AniHub → rate-limit Noty, the switch item stays', function 
   var h = boot();
   h.respond({ err: [{ status: 429, message: 'request error: 429' }] });
   press(h, FRIEREN);
-  assert.deepEqual(h.calls.noty, ['UAKino: AniHub: забагато запитів, спробуйте за хвилину']);
+  assert.deepEqual(h.calls.noty, ['RKino: AniHub: забагато запитів, спробуйте за хвилину']);
   assert.deepEqual(titles(h.lastSelect()), [TO_UAKINO]);
   loaderBalanced(h);
 });
@@ -391,7 +391,7 @@ test('404 from episode-sources before the screen → "AniHub змінив дос
   h.respond({ ok: fixture('anihub-search-imdb-frieren.json') });
   h.respond({ err: [{ status: 404, message: 'request error: 404' }] });
   press(h, FRIEREN);
-  assert.deepEqual(h.calls.noty, ['UAKino: AniHub змінив доступ до плеєрів']);
+  assert.deepEqual(h.calls.noty, ['RKino: AniHub змінив доступ до плеєрів']);
   assert.equal(h.activeComponent(), 'full');
   assert.equal(h.lastSelect().title, 'AniHub — Тайтл');
   assert.deepEqual(titles(h.lastSelect()), [TO_UAKINO]);
@@ -403,7 +403,7 @@ test('A9: an auto-selected Title only in moonanime → "посилання на 
   h.respond({ ok: fixture('anihub-search-imdb-your-name.json') });
   h.respond({ ok: JSON.stringify({ ashdi: [], fenix: [], moonanime: [{ studio_name: 'X', episodes: [{ episode_number: 1 }] }] }) });
   press(h, YOUR_NAME);
-  assert.deepEqual(h.calls.noty, ['UAKino: посилання на відео не знайдено']);
+  assert.deepEqual(h.calls.noty, ['RKino: посилання на відео не знайдено']);
   assert.deepEqual(titles(h.lastSelect()), [TO_UAKINO]);
   h.lastSelect().onBack();
   assert.deepEqual(h.calls.toggle, ['full_start']);

@@ -1,4 +1,4 @@
-/* UAKino Lite: pure functions (no Lampa.*). ES5 only. */
+/* RKino: pure functions (no Lampa.*). ES5 only. */
 var UAKCore = (function () {
   'use strict';
 
@@ -904,7 +904,7 @@ var UAKCore = (function () {
     anihubkey: 'AniHub змінив доступ до плеєрів'
   };
 
-  /** Noty text (without the "UAKino:" prefix) for an error { code } or { status, site }. */
+  /** Noty text (without the "RKino:" prefix) for an error { code } or { status, site }. */
   function errorText(e) {
     e = e || {};
     if (e.code && CODE_TEXT[e.code]) return CODE_TEXT[e.code];
@@ -984,7 +984,7 @@ var UAKCore = (function () {
 })();
 
 if (typeof module !== 'undefined' && module.exports) module.exports = UAKCore;
-/* UAKino Lite: Lampa glue (network, UI, settings, init). ES5 only. */
+/* RKino: Lampa glue (network, UI, settings, init). ES5 only. */
 (function (root, core) {
   'use strict';
 
@@ -1013,7 +1013,7 @@ if (typeof module !== 'undefined' && module.exports) module.exports = UAKCore;
     }
 
     function noty(text) {
-      Lampa.Noty.show('UAKino: ' + text);
+      Lampa.Noty.show('RKino: ' + text);
     }
 
     /** err callback that tags the error with its site for errorText. */
@@ -1081,7 +1081,7 @@ if (typeof module !== 'undefined' && module.exports) module.exports = UAKCore;
 
     function addSettings() {
       var api = Lampa.SettingsApi;
-      api.addComponent({ component: 'uak', name: 'UAKino Lite', icon: ICON });
+      api.addComponent({ component: 'uak', name: 'RKino', icon: ICON });
       api.addParam({
         component: 'uak',
         // input needs values: '' or the settings screen throws on render.
@@ -1929,12 +1929,12 @@ if (typeof module !== 'undefined' && module.exports) module.exports = UAKCore;
       openCard(card);
     }
 
-    var BUTTON_HTML = '<div class="full-start__button selector view--uak" data-subtitle="UAKino Lite">' +
-      ICON + '<span>UAKino</span></div>';
+    var BUTTON_HTML = '<div class="full-start__button selector view--uak" data-subtitle="на базі uakino і AniHub">' +
+      ICON + '<span>RKino</span></div>';
 
     var FLAG_ICON = '<svg viewBox="0 0 24 16"><rect width="24" height="8" fill="#0057B7"/>' +
       '<rect y="8" width="24" height="8" fill="#FFD700"/></svg>';
-    var FLAG_HTML = '<div class="full-start__button selector uak-flag">' + FLAG_ICON + '<span>UAKino</span></div>';
+    var FLAG_HTML = '<div class="full-start__button selector uak-flag">' + FLAG_ICON + '<span>RKino</span></div>';
 
     /**
      * The visible flag button opens the row of .full-start-new__buttons; the plain one goes after .view--torrent,
@@ -1977,7 +1977,7 @@ if (typeof module !== 'undefined' && module.exports) module.exports = UAKCore;
         var box = root.find('.full-start-new__buttons').first();
         var flag = box.data('uakFlag');
         if (!flag) return;
-        // Core's priority copy of our own item already launches UAKino; kept detached in case the priority moves.
+        // Core's priority copy of our own item already launches RKino; kept detached in case the priority moves.
         if (box.find('.button--priority.view--uak').length) return void flag.detach();
         if (box.children()[0] !== flag[0]) box.prepend(flag);
         flag.siblings('.selector').each(function () {
