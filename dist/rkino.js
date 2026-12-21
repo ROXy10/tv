@@ -1096,7 +1096,7 @@ if (typeof module !== 'undefined' && module.exports) module.exports = UAKCore;
       api.addParam({
         component: 'uak',
         param: { name: KEYS.debug, type: 'trigger', default: false },
-        field: { name: 'Режим налагодження', description: 'Кроки й статуси в Noty та console з префіксом UAK:' }
+        field: { name: 'Режим налагодження', description: 'Кроки й статуси в Noty (RKino:) і console (UAK:)' }
       });
     }
 

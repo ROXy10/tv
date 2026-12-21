@@ -321,7 +321,7 @@ test('uak_debug off: no step Noty', function () {
 
 test('the uak_debug setting says where steps go: Noty and console', function () {
   var h = boot();
-  assert.equal(param(h, 'uak_debug').field.description, 'Кроки й статуси в Noty та console з префіксом UAK:');
+  assert.equal(param(h, 'uak_debug').field.description, 'Кроки й статуси в Noty (RKino:) і console (UAK:)');
 });
 
 function capture(h, url, opts) {
