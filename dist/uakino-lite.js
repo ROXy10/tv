@@ -440,10 +440,14 @@ var UAKCore = (function () {
     return [names[1] !== names[0] ? names[1] : '', cardYear(card), sourceName].filter(Boolean).join(' · ');
   }
 
-  /** "Сезон N • Студія" under an Episode card; the "(1-6)" range of a uakino Voice name is dropped. */
+  /** Voice name without the "(1-6)" Episode range of a uakino Voice. */
+  function voiceName(voice) {
+    return String(voice.name || '').replace(/\s*\([^)]*\)\s*$/, '');
+  }
+
+  /** "Сезон N • Студія" under an Episode card. */
   function episodeMeta(title, voice) {
-    var studio = String(voice.name || '').replace(/\s*\([^)]*\)\s*$/, '');
-    return LEVEL.season + ' ' + ((title && title.season) || 1) + ' • ' + studio;
+    return LEVEL.season + ' ' + ((title && title.season) || 1) + ' • ' + voiceName(voice);
   }
 
   // --- saved Card choice: uak_choices = { '<movie|tv>_<id>': { source, studio, player, t } } ---
@@ -826,6 +830,7 @@ var UAKCore = (function () {
     orderVoices: orderVoices,
     voiceLabel: voiceLabel,
     episodeMeta: episodeMeta,
+    voiceName: voiceName,
     cardMeta: cardMeta,
     watched: watched,
     choiceKey: choiceKey,
@@ -1370,7 +1375,7 @@ if (typeof module !== 'undefined' && module.exports) module.exports = UAKCore;
         ctx.title = title;
         voices = core.orderVoices(voices);
         if (core.cardKind(ctx.card) === 'serial') {
-          return openScreen({ card: ctx.card, source: ctx.source, tabs: tabs || [title], title: title, voices: voices });
+          return openScreen({ card: ctx.card, source: ctx.source, ids: ctx.ids, tabs: tabs || [title], title: title, voices: voices }, ctx.fromScreen);
         }
         // As the first visible level a lone Voice still shows: it carries the Source switch (A2).
         if (voices.length === 1 && !ctx.menu.switchNext()) return chooseVoice(ctx, voices[0]);
@@ -1386,14 +1391,17 @@ if (typeof module !== 'undefined' && module.exports) module.exports = UAKCore;
       });
     }
 
-    // ids[0] is searched, ids[1] is offered by the switch; switching starts a fresh menu, so Back leads to the Card screen.
-    function openSource(card, ids, back) {
+    /**
+     * ids[0] is searched, ids[1] is offered by the switch; switching starts a fresh menu, so Back leads to the Card screen.
+     * fromScreen: the Series screen's Source button, whose screen stays on failure and is replaced on success (A11).
+     */
+    function openSource(card, ids, back, fromScreen) {
       var source = SOURCES[ids[0]];
-      var other = ids[1] && {
+      var other = ids[1] && !fromScreen && {
         title: '→ Шукати на ' + SOURCES[ids[1]].name,
         run: function () { openSource(card, [ids[1], ids[0]], back); }
       };
-      var ctx = { card: card, source: source, menu: makeMenu(back, source.name, other) };
+      var ctx = { card: card, source: source, ids: ids, fromScreen: !!fromScreen, menu: makeMenu(back, source.name, other) };
       logStep('open', source.id, card.id, core.cardNames(card)[0], netMode());
       runTask(ctx.menu, function (ok, err) { source.search(card, ok, err); }, function (titles, auto, level) {
         if (!titles.length) {
@@ -1425,12 +1433,12 @@ if (typeof module !== 'undefined' && module.exports) module.exports = UAKCore;
     var screens = {};
     var screenSeq = 0;
 
-    /** data = { card, source, tabs: [Title], title, voices: [Voice] in menu order }. */
-    function openScreen(data) {
+    /** data = { card, source, ids: Source ids as for openSource, tabs: [Title], title, voices: [Voice] in menu order }. */
+    function openScreen(data, replace) {
       screenSeq++;
       screens[screenSeq] = data;
       delete screens[screenSeq - 10];
-      Lampa.Activity.push({ url: '', title: core.cardNames(data.card)[0], component: SCREEN, card: data.card, uak_screen: screenSeq });
+      Lampa.Activity[replace ? 'replace' : 'push']({ url: '', title: core.cardNames(data.card)[0], component: SCREEN, card: data.card, uak_screen: screenSeq });
     }
 
     /** Lampa component (create/start/render/destroy); one grid of Episode cards of the current Voice. */
@@ -1439,7 +1447,31 @@ if (typeof module !== 'undefined' && module.exports) module.exports = UAKCore;
       var data = screens[object.uak_screen];
       var html = $('<div class="uak-series"></div>');
       var grid = $('<div class="uak-series__grid"></div>');
+      var bar = $('<div class="uak-series__buttons"></div>');
+      var voiceBtn = button('voice');
       var last = null;
+
+      function button(name) {
+        var el = $('<div class="uak-series__btn uak-series__btn--' + name + ' selector"></div>');
+        return el.on('hover:focus', function () { last = el[0]; });
+      }
+
+      // Select hides itself before onSelect and onBack, so both hand the remote back to the screen.
+      function chooseVoice(ctx) {
+        var saved = core.pickVoice(ctx.voices, savedChoice(ctx.card));
+        Lampa.Select.show({
+          title: ctx.source.name + ' — ' + core.LEVEL.voice,
+          items: ctx.voices.map(function (v, i) {
+            return { title: core.escapeHtml(core.voiceLabel(v)), voice: v, selected: i === saved };
+          }),
+          onSelect: function (item) {
+            draw(ctx, item.voice);
+            last = voiceBtn[0];
+            Lampa.Controller.toggle('content');
+          },
+          onBack: function () { Lampa.Controller.toggle('content'); }
+        });
+      }
 
       // Card data only: Api.img builds an image URL on the host Lampa already loads posters from.
       function head(card, sourceName) {
@@ -1455,6 +1487,7 @@ if (typeof module !== 'undefined' && module.exports) module.exports = UAKCore;
       function draw(ctx, voice) {
         grid.empty();
         last = null;
+        voiceBtn.text('Озвучка: ' + core.voiceName(voice));
         var meta = core.episodeMeta(ctx.title, voice);
         var backdrop = ctx.card.backdrop_path ? Lampa.Api.img(ctx.card.backdrop_path, 'w300') : '';
         voice.episodes.forEach(function (ep) {
@@ -1490,8 +1523,16 @@ if (typeof module !== 'undefined' && module.exports) module.exports = UAKCore;
       this.create = function () {
         // Restored after a restart, the screen has no data and stays empty.
         if (!data) return;
-        var ctx = { card: data.card, source: data.source, title: data.title, menu: { reshow: function () {} } };
-        html.append(head(data.card, data.source.name), grid);
+        var ctx = { card: data.card, source: data.source, title: data.title, voices: data.voices, menu: { reshow: function () {} } };
+        var ids = data.ids;
+        // Shown on the same rule as «→ Шукати на <інше>»: only when the Card has another Source.
+        if (ids[1]) {
+          bar.append(button('source').text('Джерело: ' + data.source.name).on('hover:enter', function () {
+            openSource(data.card, [ids[1], ids[0]], 'content', true);
+          }));
+        }
+        voiceBtn.on('hover:enter', function () { chooseVoice(ctx); });
+        html.append(head(data.card, data.source.name), bar.append(voiceBtn), grid);
         draw(ctx, data.voices[Math.max(0, core.pickVoice(data.voices, savedChoice(data.card)))]);
         Lampa.Timeline.listener.follow('update', onTimeline);
       };
@@ -1500,7 +1541,8 @@ if (typeof module !== 'undefined' && module.exports) module.exports = UAKCore;
         Lampa.Controller.add('content', {
           toggle: function () {
             Lampa.Controller.collectionSet(html);
-            Lampa.Controller.collectionFocus(last, html);
+            // First visit: the first Episode, not the buttons above the grid.
+            Lampa.Controller.collectionFocus(last || grid.find('.selector')[0], html);
           },
           left: function () { move('left', 'menu'); },
           right: function () { move('right'); },
@@ -1598,6 +1640,9 @@ if (typeof module !== 'undefined' && module.exports) module.exports = UAKCore;
       '.uak-series__poster{width:9em;flex-shrink:0;margin-right:1.5em}.uak-series__poster img{width:100%;border-radius:.5em}' +
       '.uak-series__title{font-size:2.2em;font-weight:600}.uak-series__meta{opacity:.7;margin:.4em 0 .8em}' +
       '.uak-series__descr{opacity:.8;line-height:1.4;max-height:5.6em;overflow:hidden}' +
+      '.uak-series__buttons{display:flex;margin-bottom:1em}' +
+      '.uak-series__btn{padding:.5em 1em;margin-right:.8em;border-radius:.4em;background:rgba(255,255,255,.1)}' +
+      '.uak-series__btn.focus{background:#fff;color:#000}' +
       '.uak-series__grid{display:flex;flex-wrap:wrap;margin:0 -.5em}' +
       '.uak-ep{position:relative;width:calc(25% - 1em);margin:.5em;border-radius:.6em;overflow:hidden;background:#1d1d1d}' +
       '.uak-ep.focus{box-shadow:0 0 0 .25em #fff}' +

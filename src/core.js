@@ -440,10 +440,14 @@ var UAKCore = (function () {
     return [names[1] !== names[0] ? names[1] : '', cardYear(card), sourceName].filter(Boolean).join(' · ');
   }
 
-  /** "Сезон N • Студія" under an Episode card; the "(1-6)" range of a uakino Voice name is dropped. */
+  /** Voice name without the "(1-6)" Episode range of a uakino Voice. */
+  function voiceName(voice) {
+    return String(voice.name || '').replace(/\s*\([^)]*\)\s*$/, '');
+  }
+
+  /** "Сезон N • Студія" under an Episode card. */
   function episodeMeta(title, voice) {
-    var studio = String(voice.name || '').replace(/\s*\([^)]*\)\s*$/, '');
-    return LEVEL.season + ' ' + ((title && title.season) || 1) + ' • ' + studio;
+    return LEVEL.season + ' ' + ((title && title.season) || 1) + ' • ' + voiceName(voice);
   }
 
   // --- saved Card choice: uak_choices = { '<movie|tv>_<id>': { source, studio, player, t } } ---
@@ -826,6 +830,7 @@ var UAKCore = (function () {
     orderVoices: orderVoices,
     voiceLabel: voiceLabel,
     episodeMeta: episodeMeta,
+    voiceName: voiceName,
     cardMeta: cardMeta,
     watched: watched,
     choiceKey: choiceKey,
