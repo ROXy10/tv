@@ -134,6 +134,7 @@ test('progress: an OVA of the Franchise ≠ season 1 of the Card', function () {
 test('parseAnihubSources: one Voice per ashdi group, «Студія · ashdi», moonanime ignored', function () {
   var r = core.parseAnihubSources(fixture('anihub-episode-sources.json'));
   assert.equal(r.season, 1);
+  r.voices = r.voices.filter(function (v) { return v.player === 'ashdi'; });
   assert.deepEqual(r.voices.map(function (v) { return v.name; }), [
     'FanVoxUA · ashdi', 'Субтитри · Рідний голос · ashdi', 'Inari · ashdi', 'Amanogawa · ashdi',
     'FutaShine · ashdi', 'Glass Moon · ashdi', 'Рідний голос · ashdi'
@@ -148,6 +149,32 @@ test('parseAnihubSources: one Voice per ashdi group, «Студія · ashdi», 
   assert.equal(subs.original, true, 'voice_type subtitles');
   assert.equal(subs.studio, 'robota-holosom:sub', 'subtitles and dub of one Studio share the slug');
   assert.equal(r.voices[6].studio, 'robota-holosom');
+});
+
+test('parseAnihubSources: fenix groups become «Студія · fenix» Voices; non-dub or non-uk tracks are original', function () {
+  var r = core.parseAnihubSources(fixture('anihub-episode-sources.json'));
+  var fenix = r.voices.filter(function (v) { return v.player === 'fenix'; });
+  assert.equal(r.voices.length, 14, '7 ashdi + 7 fenix, no moonanime');
+  assert.deepEqual(fenix.map(function (v) { return [v.name, v.studio, v.original]; }), [
+    ['Amanogawa · fenix', 'amanogawa', false],
+    ['FanVoxUa · fenix', 'fanwoxua', false],
+    ['Glass Moon · fenix', 'glass-moon', false],
+    ['Inari Dub · fenix', 'inari', false],
+    ['Рідний голос · fenix', 'robota-holosom', false],
+    ['English · fenix', 'english', true],
+    ['Оригінал · fenix', 'оригінал', true]
+  ]);
+  assert.equal(fenix[0].episodes.length, 28);
+  assert.deepEqual(fenix[0].episodes[0], { n: 1, title: 'Кінець пригоди',
+    file: 'https://fenixplay.xyz/vod/eyJ0Ijoidm9kIiwicyI6ImZyaXJlbi1zaGNoby1wcm92b2R6aGF5ZS12LW9zdGFubnl1LXB1dCIsImUiOjEsInYiOiJ0diIsImwiOiJBbWFub2dhd2EifQ.NaobhCqqQQbBcLUxqfImAU61uqeQhNvSZiTouySZD44' });
+});
+
+test('parseAnihubSources: a Ukrainian fenix track that is not a dub is original too', function () {
+  var body = JSON.stringify({ fenix: [{ studio_name: 'Субтитри', studio_slug: 'x', track_kind: 'original', language: 'uk',
+    episodes: [{ episode_number: 1, vod_url: 'https://fenixplay.xyz/vod/a' }] }] });
+  var v = core.parseAnihubSources(body).voices[0];
+  assert.equal(v.original, true);
+  assert.equal(v.studio, 'x:sub');
 });
 
 test('parseAnihubSources: Episode n is the season-wide episode_number, the title shows the display number', function () {

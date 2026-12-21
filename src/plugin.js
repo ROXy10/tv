@@ -223,6 +223,22 @@
           e.site = 'ashdi';
           err(e);
         });
+      },
+      // The playback token is bound to the User-Agent, so both requests rely on the same client default.
+      fenix: function (url, referer, ok, err) {
+        function fenixErr(e) {
+          e.site = 'fenix';
+          err(e);
+        }
+        srcRequest(url, {}, function (html) {
+          var p = core.parseFenixPage(html);
+          if (!p) return err({ code: 'nofile' });
+          srcRequest(p.api, { headers: { 'X-Fenix-Playback': p.playback } }, function (body) {
+            var stream = core.fenixStreamUrl(body, p.media);
+            if (stream) ok({ url: stream });
+            else err({ code: 'nofile' });
+          }, fenixErr);
+        }, fenixErr);
       }
     };
 
@@ -374,11 +390,11 @@
         step();
       }
 
-      function episode(ep) {
+      function episode(ep, player) {
         return {
           n: ep.n,
           title: ep.title,
-          resolve: function (ok, err) { players.ashdi(ep.file, core.ANIHUB_SITE + '/', ok, err); }
+          resolve: function (ok, err) { players[player](ep.file, core.ANIHUB_SITE + '/', ok, err); }
         };
       }
 
@@ -388,7 +404,9 @@
           var r = core.parseAnihubSources(body);
           if (title.season === null) title.season = r.season;
           if (!r.voices.length) return err({ code: 'nofile' });
-          for (var i = 0; i < r.voices.length; i++) r.voices[i].episodes = r.voices[i].episodes.map(episode);
+          r.voices.forEach(function (v) {
+            v.episodes = v.episodes.map(function (ep) { return episode(ep, v.player); });
+          });
           ok(r.voices);
         }, function (e) {
           // 404 here means the key or the endpoint changed (ADR 0001), not a missing Title.

@@ -518,6 +518,35 @@ var UAKCore = (function () {
     return quality(m[1]);
   }
 
+  var FENIX_API = 'https://fenixplay.xyz/api/playback/';
+
+  // Spacing around '=' differs between the two globals.
+  function fenixGlobal(html, name) {
+    var m = new RegExp('window\\.FENIX_' + name + '\\s*=\\s*(\\{.*?\\});').exec(html);
+    try {
+      return m ? JSON.parse(m[1]) : {};
+    } catch (e) {
+      return {};
+    }
+  }
+
+  /** fenix vod page → { api: episode API URL, playback, media: tokens }, or null when anything is missing. */
+  function parseFenixPage(html) {
+    var pl = fenixGlobal(html, 'PLAYLIST');
+    var media = fenixGlobal(html, 'MEDIA_ACCESS').token;
+    var ep = (pl.episodes || [])[0];
+    var playback = pl.playback && pl.playback.token;
+    if (!pl.slug || !ep || !playback || !media) return null;
+    return { api: FENIX_API + pl.slug + '/episodes/' + (ep.edition || pl.default_edition) + '/' + ep.number,
+      playback: playback, media: media };
+  }
+
+  /** Episode API body + media token → playable master URL, or null. */
+  function fenixStreamUrl(body, media) {
+    var url = ((JSON.parse(body) || {}).episode || {}).hls_master_url;
+    return url ? url + (url.indexOf('?') < 0 ? '?' : '&') + 'token=' + media : null;
+  }
+
   // --- sha256 (for the AniHub key, ADR 0001) ---
 
   var SHA_K = [];
@@ -662,7 +691,8 @@ var UAKCore = (function () {
 
   // Players read from episode-sources, in menu order; moonanime never (ADR 0003).
   var ANIHUB_PLAYERS = {
-    ashdi: { link: 'url', original: function (g) { return g.voice_type === 'subtitles'; } }
+    ashdi: { link: 'url', original: function (g) { return g.voice_type === 'subtitles'; } },
+    fenix: { link: 'vod_url', original: function (g) { return g.track_kind !== 'dub' || g.language !== 'uk'; } }
   };
 
   function anihubVoice(g, player) {
@@ -731,6 +761,7 @@ var UAKCore = (function () {
     if (e.code && CODE_TEXT[e.code]) return CODE_TEXT[e.code];
     if (e.status === 403 && e.site === 'uakino') return 'сайт заблокував запит (Cloudflare)';
     if (e.status === 429 && e.site === 'anihub') return 'AniHub: забагато запитів, спробуйте за хвилину';
+    if (e.status === 429 && e.site === 'fenix') return 'fenix: ліміт серій, спробуйте пізніше або інший плеєр';
     if (e.status > 0) return 'сторінка / плеєр не відкрився (HTTP ' + e.status + ')';
     return 'сторінка / плеєр не відкрився';
   }
@@ -769,6 +800,8 @@ var UAKCore = (function () {
     progressOf: progressOf,
     quality: quality,
     extractAshdiFile: extractAshdiFile,
+    parseFenixPage: parseFenixPage,
+    fenixStreamUrl: fenixStreamUrl,
     sha256hex: sha256hex,
     ANIHUB_API: ANIHUB_API,
     ANIHUB_SITE: ANIHUB_SITE,

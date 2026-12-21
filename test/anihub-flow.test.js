@@ -78,8 +78,7 @@ test('A1: anime → "AniHub — Тайтл" by IMDb, switch item first → Studi
   assert.equal(req.url, 'https://anihub.in.ua/api/anime/4802/episode-sources');
   assert.match(req.params.headers['X-API-Key'], /^[0-9a-f]{64}$/);
   assert.equal(h.lastSelect().title, 'AniHub — Озвучка');
-  assert.deepEqual(titles(h.lastSelect()), ['FanVoxUA · ashdi', 'Inari · ashdi', 'Amanogawa · ashdi', 'FutaShine · ashdi',
-    'Glass Moon · ashdi', 'Рідний голос · ashdi', 'Субтитри · Рідний голос · ashdi · оригінал / субтитри']);
+  assert.equal(titles(h.lastSelect())[0], 'FanVoxUA · ashdi');
 
   pick(h, 'Inari · ashdi');
   assert.equal(h.lastSelect().title, 'AniHub — Серія');
@@ -92,6 +91,95 @@ test('A1: anime → "AniHub — Тайтл" by IMDb, switch item first → Studi
   assert.equal(h.calls.play[0].playlist.length, 28);
   assert.deepEqual(h.calls.noty, []);
   loaderBalanced(h);
+});
+
+var FENIX_STREAM = 'https://media.fenixplay.xyz/anime/friren-shcho-provodzhaye-v-ostannyu-put/ep001/audio/' +
+  '52cbdbc6e4284bc0b65a2c0bf64edbe5_stream_1/retimed/62bae0ba-0d96-4486-9ab2-6bba6b6e5fde/master.m3u8' +
+  '?v=62bae0ba-0d96-4486-9ab2-6bba6b6e5fde&token=eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.';
+
+function toFenixEpisodes(h) {
+  h.respond({ ok: fixture('anihub-search-imdb-frieren.json') });
+  press(h, FRIEREN);
+  h.respond({ ok: fixture('anihub-episode-sources.json') });
+  pick(h, 'Фрірен, що проводжає в останню путь · TV · 2023');
+}
+
+test('A1 fenix: the Voice menu has «Студія · fenix» items, English and Оригінал at the end as original', function () {
+  var h = boot();
+  toFenixEpisodes(h);
+  assert.deepEqual(titles(h.lastSelect()), ['FanVoxUA · ashdi', 'Inari · ashdi', 'Amanogawa · ashdi', 'FutaShine · ashdi',
+    'Glass Moon · ashdi', 'Рідний голос · ashdi', 'Amanogawa · fenix', 'FanVoxUa · fenix', 'Glass Moon · fenix',
+    'Inari Dub · fenix', 'Рідний голос · fenix', 'Субтитри · Рідний голос · ashdi · оригінал / субтитри',
+    'English · fenix · оригінал / субтитри', 'Оригінал · fenix · оригінал / субтитри']);
+});
+
+test('A6: fenix plays via the vod page tokens and the episode API; neighbours resolve lazily', function () {
+  var h = boot();
+  toFenixEpisodes(h);
+  pick(h, 'Amanogawa · fenix');
+  assert.equal(h.lastSelect().title, 'AniHub — Серія');
+  assert.equal(h.lastSelect().items[0].title, 'Кінець пригоди');
+  h.respond({ ok: fixture('fenix-player.html') });
+  h.respond({ ok: fixture('fenix-episode.json') });
+  pick(h, 'Кінець пригоди');
+  var page = h.calls.net[2];
+  var api = h.calls.net[3];
+  assert.match(page.url, /^https:\/\/fenixplay\.xyz\/vod\/eyJ0Ijoidm9kIiwicyI6ImZyaXJlbi1/);
+  assert.equal(api.url, 'https://fenixplay.xyz/api/playback/friren-shcho-provodzhaye-v-ostannyu-put/episodes/tv/1');
+  assert.match(api.params.headers['X-Fenix-Playback'], /\.wZWp64D83dBwKP0Ipoq-5yHRljfao-gHZ6HpTNaIfSg$/);
+  // The playback token is bound to the User-Agent: both requests go out with the same one.
+  assert.equal(page.params.headers['User-Agent'], api.params.headers['User-Agent']);
+  assert.equal(h.calls.net.length, 4, 'no preloading of other Episodes');
+  var play = h.calls.play[0];
+  assert.equal(play.url.indexOf(FENIX_STREAM), 0);
+  assert.match(play.url, /\.1jm4LI3o7ITEjMbxjxNh71l9tjBVjfCYM449fRkaAKc$/);
+  assert.deepEqual(h.calls.noty, []);
+  loaderBalanced(h);
+
+  var next = h.calls.playlist[0][1];
+  assert.equal(typeof next.url, 'function');
+  h.respond({ ok: fixture('fenix-player.html') });
+  h.respond({ ok: fixture('fenix-episode.json') });
+  var called = 0;
+  next.url(function () { called++; });
+  assert.equal(called, 1);
+  assert.equal(h.calls.net.length, 6);
+  assert.match(h.calls.net[4].url, /^https:\/\/fenixplay\.xyz\/vod\//);
+  assert.equal(next.url.indexOf(FENIX_STREAM), 0);
+});
+
+test('429 from fenix → "ліміт серій" Noty, the Episode menu again', function () {
+  var h = boot();
+  toFenixEpisodes(h);
+  pick(h, 'Amanogawa · fenix');
+  h.respond({ ok: fixture('fenix-player.html') });
+  h.respond({ err: [{ status: 429, message: 'request error: 429' }] });
+  pick(h, 'Кінець пригоди');
+  assert.deepEqual(h.calls.noty, ['UAKino: fenix: ліміт серій, спробуйте пізніше або інший плеєр']);
+  assert.equal(h.lastSelect().title, 'AniHub — Серія');
+  assert.equal(h.calls.play.length, 0);
+  loaderBalanced(h);
+});
+
+test('a fenix page without tokens → "посилання на відео не знайдено", no API call', function () {
+  var h = boot();
+  toFenixEpisodes(h);
+  pick(h, 'Amanogawa · fenix');
+  h.respond({ ok: '<html><body>Episode is unavailable</body></html>' });
+  pick(h, 'Кінець пригоди');
+  assert.deepEqual(h.calls.noty, ['UAKino: посилання на відео не знайдено']);
+  assert.equal(h.calls.net.length, 3);
+  assert.equal(h.calls.play.length, 0);
+});
+
+test('an episode API answer without hls_master_url → "посилання на відео не знайдено"', function () {
+  var h = boot();
+  toFenixEpisodes(h);
+  pick(h, 'Amanogawa · fenix');
+  h.respond({ ok: fixture('fenix-player.html') });
+  h.respond({ ok: '{"episode":{}}' });
+  pick(h, 'Кінець пригоди');
+  assert.deepEqual(h.calls.noty, ['UAKino: посилання на відео не знайдено']);
 });
 
 test('an AniHub Season hashes progress with its season_number from episode-sources', function () {
