@@ -573,13 +573,21 @@
       Lampa.Activity.push({ url: '', title: core.cardNames(data.card)[0], component: SCREEN, card: data.card, uak_screen: screenSeq });
     }
 
-    /** Lampa component (create/start/render/destroy); one grid of Episode cards of the current Voice. */
+    /** Lampa component (create/start/render/destroy): a tab per Title over the Episode cards of the current Voice. */
     function SeriesScreen(object) {
       var $ = env.$ || env.jQuery;
       var data = screens[object.uak_screen];
       var html = $('<div class="uak-series"></div>');
+      var tabsRow = $('<div class="uak-series__tabs"></div>');
       var grid = $('<div class="uak-series__grid"></div>');
       var last = null;
+      var lastTab = null;
+      var zone = 'grid';
+      // Voices of the tabs opened on this screen, by tab index; gone with the screen.
+      var opened = [];
+      var cur = -1;
+      var ctx = null;
+      var voice = null;
 
       // Card data only: Api.img builds an image URL on the host Lampa already loads posters from.
       function head(card, sourceName) {
@@ -627,25 +635,79 @@
         else if (edge) Lampa.Controller.toggle(edge);
       }
 
+      // A long row scrolls itself: Navigator moves focus but does not scroll an overflow box.
+      function scrollTo(el) {
+        var box = tabsRow[0];
+        box.scrollLeft = Math.max(0, el.offsetLeft - (box.clientWidth - el.offsetWidth) / 2);
+      }
+
+      // Voice on a tab change: the one shown, its Studio, the saved choice, else the first.
+      function show(i) {
+        var voices = opened[i];
+        cur = i;
+        ctx.title = data.tabs[i];
+        tabsRow.children().removeClass('uak-tab--active').eq(i).addClass('uak-tab--active');
+        voice = voices[Math.max(0, core.pickVoice(voices, savedChoice(data.card), voice))];
+        draw(ctx, voice);
+      }
+
+      // A failure or cancel keeps the previous tab: runTask closes the loader and the Noty is its own.
+      function openTab(i) {
+        if (i === cur) return;
+        if (opened[i]) return show(i);
+        runTask(ctx.menu, function (ok, err) { data.source.open(data.tabs[i], ok, err); }, function (voices) {
+          opened[i] = core.orderVoices(voices);
+          show(i);
+        });
+      }
+
+      function drawTabs() {
+        data.tabs.forEach(function (t, i) {
+          var el = $('<div class="uak-tab selector"></div>').text(core.tabLabel(t));
+          el.on('hover:focus', function () {
+            lastTab = el[0];
+            scrollTo(el[0]);
+          });
+          el.on('hover:enter', function () { openTab(i); });
+          tabsRow.append(el);
+        });
+      }
+
       this.create = function () {
         // Restored after a restart, the screen has no data and stays empty.
         if (!data) return;
-        var ctx = { card: data.card, source: data.source, title: data.title, menu: { reshow: function () {} } };
-        html.append(head(data.card, data.source.name), grid);
-        draw(ctx, data.voices[Math.max(0, core.pickVoice(data.voices, savedChoice(data.card)))]);
+        ctx = { card: data.card, source: data.source, title: data.title, menu: { reshow: function () {} } };
+        drawTabs();
+        html.append(head(data.card, data.source.name), tabsRow, grid);
+        var i = data.tabs.indexOf(data.title);
+        opened[i] = data.voices;
+        show(i);
         Lampa.Timeline.listener.follow('update', onTimeline);
       };
 
+      // The remote walks one zone at a time: the tab row or the grid, so up/down never land on a scrolled-off tab.
+      function enterZone(z) {
+        zone = z;
+        var box = z === 'tabs' ? tabsRow : grid;
+        Lampa.Controller.collectionSet(box);
+        Lampa.Controller.collectionFocus(z === 'tabs' ? lastTab : last, box);
+      }
+
       this.start = function () {
         Lampa.Controller.add('content', {
-          toggle: function () {
-            Lampa.Controller.collectionSet(html);
-            Lampa.Controller.collectionFocus(last, html);
-          },
+          toggle: function () { enterZone(zone); },
           left: function () { move('left', 'menu'); },
           right: function () { move('right'); },
-          up: function () { move('up', 'head'); },
-          down: function () { move('down'); },
+          up: function () {
+            if (zone === 'tabs') return Lampa.Controller.toggle('head');
+            if (env.Navigator.canmove('up')) return env.Navigator.move('up');
+            lastTab = tabsRow.find('.uak-tab--active')[0];
+            enterZone('tabs');
+          },
+          down: function () {
+            if (zone === 'tabs') enterZone('grid');
+            else move('down');
+          },
           back: function () { Lampa.Activity.backward(); }
         });
         Lampa.Controller.toggle('content');
@@ -738,6 +800,10 @@
       '.uak-series__poster{width:9em;flex-shrink:0;margin-right:1.5em}.uak-series__poster img{width:100%;border-radius:.5em}' +
       '.uak-series__title{font-size:2.2em;font-weight:600}.uak-series__meta{opacity:.7;margin:.4em 0 .8em}' +
       '.uak-series__descr{opacity:.8;line-height:1.4;max-height:5.6em;overflow:hidden}' +
+      '.uak-series__tabs{position:relative;display:flex;overflow-x:auto;white-space:nowrap;margin-bottom:1em;scrollbar-width:none}' +
+      '.uak-series__tabs::-webkit-scrollbar{display:none}' +
+      '.uak-tab{flex-shrink:0;padding:.5em 1.1em;margin-right:.6em;border-radius:1em;background:rgba(255,255,255,.08)}' +
+      '.uak-tab--active{background:rgba(255,255,255,.25)}.uak-tab.focus{background:#fff;color:#000}' +
       '.uak-series__grid{display:flex;flex-wrap:wrap;margin:0 -.5em}' +
       '.uak-ep{position:relative;width:calc(25% - 1em);margin:.5em;border-radius:.6em;overflow:hidden;background:#1d1d1d}' +
       '.uak-ep.focus{box-shadow:0 0 0 .25em #fff}' +
