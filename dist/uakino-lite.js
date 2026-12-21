@@ -852,18 +852,20 @@ if (typeof module !== 'undefined' && module.exports) module.exports = UAKCore;
       return v === true || v === 'true';
     }
 
-    function debugOn() {
-      return flag(KEYS.debug);
-    }
-
     function log() {
-      if (!debugOn() || !env.console) return;
+      if (!flag(KEYS.debug) || !env.console) return;
       var args = ['UAK:'].concat(Array.prototype.slice.call(arguments));
       env.console.log.apply(env.console, args);
     }
 
     function noty(text) {
       Lampa.Noty.show('UAKino: ' + text);
+    }
+
+    /** A step or status: console like log(), plus a Noty under uak_debug (single requests stay console-only). */
+    function logStep() {
+      log.apply(null, arguments);
+      if (flag(KEYS.debug)) noty(core.escapeHtml(Array.prototype.slice.call(arguments).join(' ')));
     }
 
     // --- net ---
@@ -892,7 +894,7 @@ if (typeof module !== 'undefined' && module.exports) module.exports = UAKCore;
       var r = core.buildRequest(url, opts, proxied ? devProxy() : '');
       var net = new Lampa.Reguest();
       function fail(e) {
-        log('request failed', e.status, e.message, url);
+        logStep('request failed', e.status, e.message, url);
         err(e);
       }
       log('request', r.post ? 'POST' : 'GET', url);
@@ -927,7 +929,7 @@ if (typeof module !== 'undefined' && module.exports) module.exports = UAKCore;
       api.addParam({
         component: 'uak',
         param: { name: KEYS.debug, type: 'trigger', default: false },
-        field: { name: 'Режим налагодження', description: 'Кроки й статуси в console з префіксом UAK:' }
+        field: { name: 'Режим налагодження', description: 'Кроки й статуси в Noty та console з префіксом UAK:' }
       });
     }
 
@@ -944,7 +946,7 @@ if (typeof module !== 'undefined' && module.exports) module.exports = UAKCore;
         try {
           ok(body);
         } catch (ex) {
-          log('parse failed', url, ex && ex.message);
+          logStep('parse failed', url, ex && ex.message);
           err({ status: 0, message: String(ex && ex.message) });
         }
       }, function (e) {
@@ -968,7 +970,7 @@ if (typeof module !== 'undefined' && module.exports) module.exports = UAKCore;
       activeTask = task;
       Lampa.Loading.start(function () {
         if (!task.live) return;
-        log('cancel');
+        logStep('cancel');
         finish();
         for (var i = 0; i < task.nets.length; i++) task.nets[i].clear();
         menu.reshow();
@@ -1176,10 +1178,10 @@ if (typeof module !== 'undefined' && module.exports) module.exports = UAKCore;
         function titlePage() {
           // Allowed hosts (§6): a search href that rewriteHost left elsewhere is not requested.
           if (core.urlHost(page) !== core.urlHost(host)) {
-            log('skipped: Title page off uak_host', page);
+            logStep('skipped: Title page off uak_host', page);
             return noPlaylist();
           }
-          log('playlist empty, trying the Title page', page);
+          logStep('playlist empty, trying the Title page', page);
           // Without Accept-Language Cloudflare answers Title pages with a challenge (403).
           srcRequest(page, { referer: host + '/', headers: { 'Accept-Language': ACCEPT_LANGUAGE } }, function (html) {
             var p = core.parseTitlePage(html);
@@ -1189,7 +1191,7 @@ if (typeof module !== 'undefined' && module.exports) module.exports = UAKCore;
             if (p.iframe) return done(p.iframe);
             noPlaylist();
           }, function (e) {
-            log('Title page failed', e.status);
+            logStep('Title page failed', e.status);
             noPlaylist();
           });
         }
@@ -1309,7 +1311,7 @@ if (typeof module !== 'undefined' && module.exports) module.exports = UAKCore;
           setStream(item, r);
           call();
         }, function (e) {
-          log('lazy resolve failed', ep.title, e && (e.code || e.status));
+          logStep('lazy resolve failed', ep.title, e && (e.code || e.status));
           item.url = '';
           call();
         });
@@ -1328,7 +1330,7 @@ if (typeof module !== 'undefined' && module.exports) module.exports = UAKCore;
           return item;
         }) : null;
         if (list) data.playlist = list;
-        log('play', r.url);
+        logStep('play', r.url);
         saveChoice(ctx, voice);
         Lampa.Player.play(data);
         if (list) Lampa.Player.playlist(list);
@@ -1373,7 +1375,7 @@ if (typeof module !== 'undefined' && module.exports) module.exports = UAKCore;
         run: function () { openSource(card, [ids[1], ids[0]], back); }
       };
       var ctx = { card: card, source: source, menu: makeMenu(back, source.name, other) };
-      log('open', source.id, card.id, card.title || card.name, netMode());
+      logStep('open', source.id, card.id, card.title || card.name, netMode());
       runTask(ctx.menu, function (ok, err) { source.search(card, ok, err); }, function (titles, auto, level) {
         if (!titles.length) {
           noty(core.errorText({ code: 'notfound' }));

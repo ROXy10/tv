@@ -150,6 +150,28 @@ test('uak_debug on: logs go to console with the UAK: prefix', function () {
   assert.ok(h.calls.log.some(function (args) { return args.indexOf(42) !== -1; }), 'press logs the Card id');
 });
 
+test('uak_debug on: steps and statuses also go to Noty with the UAKino: prefix, single requests only to console', function () {
+  var h = boot({ store: { uak_debug: true } });
+  h.respond({ err: [{ status: 403, message: 'request error: 403' }] });
+  press(h, { id: 42, title: 'Дюна <2>' });
+  assert.ok(h.calls.noty.some(function (t) { return /^UAKino: open uakino 42 Дюна &lt;2&gt;/.test(t); }), h.calls.noty.join('\n'));
+  assert.ok(h.calls.noty.some(function (t) { return /^UAKino: request failed 403/.test(t); }), h.calls.noty.join('\n'));
+  assert.ok(h.calls.noty.every(function (t) { return !/^UAKino: (request (GET|POST)|response)/.test(t); }), h.calls.noty.join('\n'));
+  assert.equal(h.calls.noty[h.calls.noty.length - 1], 'UAKino: сайт заблокував запит (Cloudflare)');
+});
+
+test('uak_debug off: no step Noty', function () {
+  var h = boot();
+  h.respond({ err: [{ status: 403, message: 'request error: 403' }] });
+  press(h, { id: 42, title: 'Дюна' });
+  assert.deepEqual(h.calls.noty, ['UAKino: сайт заблокував запит (Cloudflare)']);
+});
+
+test('the uak_debug setting says where steps go: Noty and console', function () {
+  var h = boot();
+  assert.equal(param(h, 'uak_debug').field.description, 'Кроки й статуси в Noty та console з префіксом UAK:');
+});
+
 function capture(h, url, opts) {
   var out = { ok: [], err: [] };
   h.plugin.request(url, opts || {}, function (b) { out.ok.push(b); }, function (e) { out.err.push(e); });
