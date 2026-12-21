@@ -224,11 +224,25 @@ var UAKCore = (function () {
     return isNaN(y) ? null : y;
   }
 
+  var TRANSLIT = {
+    а: 'a', б: 'b', в: 'v', г: 'h', ґ: 'g', д: 'd', е: 'e', є: 'ie', ж: 'zh', з: 'z', и: 'y', і: 'i', ї: 'i', й: 'i',
+    к: 'k', л: 'l', м: 'm', н: 'n', о: 'o', п: 'p', р: 'r', с: 's', т: 't', у: 'u', ф: 'f', х: 'kh', ц: 'ts',
+    ч: 'ch', ш: 'sh', щ: 'shch', ь: '', ю: 'iu', я: 'ia', ы: 'y', э: 'e', ъ: ''
+  };
+
+  /** A normalized name spelled in Latin with the usual spelling differences folded («Локі» = «Loki», «Шерлок» = «Sherlock»). */
+  function latin(s) {
+    return s.replace(/[а-яєіїґ]/g, function (ch) { return own(TRANSLIT, ch) ? TRANSLIT[ch] : ch; })
+      .replace(/ck|c|q/g, 'k').replace(/y/g, 'i').replace(/w/g, 'v').replace(/x/g, 'ks')
+      .replace(/(.)\1+/g, '$1');
+  }
+
   function nameScore(variant, names) {
     var best = 0;
     for (var i = 0; i < names.length; i++) {
       if (!names[i] || !variant) continue;
-      if (variant === names[i]) return 3;
+      // A Card without a uk TMDB name keeps its Latin one, while uakino writes it in Cyrillic.
+      if (variant === names[i] || latin(variant) === latin(names[i])) return 3;
       if (variant.indexOf(names[i]) !== -1 || names[i].indexOf(variant) !== -1) best = 1;
     }
     return best;

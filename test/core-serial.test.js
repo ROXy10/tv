@@ -92,6 +92,24 @@ test('groupSeasons: no exact name → the one fuller name holding the Card name 
     ['Сезон 1 (2022)', 'Сезон 2 (2023)', 'Сезон 3 (2025)', 'Сезон 4 (2026)'], '«Дикі Скрічери» only contain the letters');
 });
 
+test('groupSeasons: a Card named in Latin (no uk TMDB name) matches the Cyrillic spelling: «Loki» → «Локі»', function () {
+  var items = [
+    { id: 18317, title: 'Локі 2 сезон', year: 2023, season: 2 },
+    { id: 12461, title: 'Сімпсони: Добрий, Бартистий і Локістий', year: 2021, season: null },
+    { id: 12190, title: 'Локі 1 сезон', year: 2021, season: 1 }
+  ];
+  var r = core.groupSeasons(items, { name: 'Loki', original_name: 'Loki', first_air_date: '2021-06-09' });
+  assert.equal(r.level, 'Сезон');
+  assert.deepEqual(r.titles.map(function (t) { return t.label; }), ['Сезон 1 (2021)', 'Сезон 2 (2023)']);
+});
+
+test('the Latin spelling match is whole-name only: «Loki» is not «Лука», «Sherlock» is «Шерлок»', function () {
+  var card = { name: 'Loki' };
+  assert.equal(core.scoreTitle({ title: 'Лука' }, card), 0);
+  assert.equal(core.scoreTitle({ title: 'Шерлок' }, { name: 'Sherlock' }), 3);
+  assert.equal(core.scoreTitle({ title: 'Гаррі Поттер' }, { name: 'Harry Potter' }), 3);
+});
+
 test('groupSeasons: several fuller names holding the Card name stay a «Тайтл» menu (spin-offs)', function () {
   var r = core.groupSeasons(walkingDead(), { name: 'Мерці', first_air_date: '2010-10-31' });
   assert.equal(r.level, 'Тайтл');
