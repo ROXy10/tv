@@ -170,6 +170,10 @@
           title: sourceName + ' — ' + level.name,
           items: level.items,
           onSelect: function (item) { level.select(item); },
+          // Core Select has no Timeline support; Timeline.update refreshes the bar by data-hash.
+          onDraw: function ($item, item) {
+            if (item.timeline) $item.append(Lampa.Timeline.render(item.timeline));
+          },
           onBack: function () {
             stack.pop();
             menu.reshow();
@@ -177,7 +181,7 @@
         });
       }
       var menu = {
-        /** level = { name, items: [{ title }], select(item) }; items' titles must be HTML-escaped. */
+        /** level = { name, items: [{ title, selected?, timeline? }], select(item) }; items' titles must be HTML-escaped. */
         push: function (level) {
           if (!stack.length && other) level = withSwitch(level);
           stack.push(level);
@@ -225,6 +229,7 @@
     // --- sources (SPEC §3): search(card, ok(titles, auto, level), err), open(title, ok(voices), err) ---
 
     var SEARCH_PAGE_SIZE = 10;
+    var ACCEPT_LANGUAGE = 'uk,en;q=0.8';
 
     function makeUakino() {
       function uakErr(err) {
@@ -285,17 +290,54 @@
         };
       }
 
+      function logOthers(urls) {
+        for (var i = 0; i < urls.length; i++) log('skipped: player not supported', urls[i]);
+      }
+
+      // playlists.php → on failure the Title page: player on it → xfield from data-xfname → ashdi iframe (§4.4).
       function open(title, ok, err) {
         var host = uakHost();
-        var url = host + '/engine/ajax/playlists.php?news_id=' + title.id + '&xfield=playlist&time=' + new Date().getTime();
-        srcRequest(url, { ajax: true, referer: core.rewriteHost(title.url, host) }, function (body) {
-          var voices = core.parsePlaylist(body);
-          if (!voices) return err({ code: 'playlist' });
+        var page = core.rewriteHost(title.url, host);
+
+        function done(voices) {
           for (var i = 0; i < voices.length; i++) {
             voices[i].episodes = voices[i].episodes.map(function (ep) { return episode(ep, host + '/'); });
           }
           ok(voices);
-        }, uakErr(err));
+        }
+
+        function noPlaylist() {
+          err({ code: 'playlist' });
+        }
+
+        function playlist(xfield, fail) {
+          var url = host + '/engine/ajax/playlists.php?news_id=' + title.id + '&xfield=' + encodeURIComponent(xfield) +
+            '&time=' + new Date().getTime();
+          srcRequest(url, { ajax: true, referer: page }, function (body) {
+            logOthers(core.otherPlayers(body));
+            var voices = core.parsePlaylist(body);
+            if (voices) done(voices);
+            else fail();
+          }, function () { fail(); });
+        }
+
+        function titlePage() {
+          log('playlist empty, trying the Title page', page);
+          // Without Accept-Language Cloudflare answers Title pages with a challenge (403).
+          srcRequest(page, { referer: host + '/', headers: { 'Accept-Language': ACCEPT_LANGUAGE } }, function (html) {
+            var p = core.parseTitlePage(html);
+            logOthers(p.others);
+            if (p.player) return done(p.player);
+            if (p.xfield) return playlist(p.xfield, function () { return p.iframe ? done(p.iframe) : noPlaylist(); });
+            if (p.iframe) return done(p.iframe);
+            noPlaylist();
+          }, function (e) {
+            log('Title page failed', e.status);
+            noPlaylist();
+          });
+        }
+
+        playlist('playlist', titlePage);
       }
 
       return { id: 'uakino', name: 'UAKino', search: search, open: open };
@@ -365,12 +407,33 @@
       return core.isAnime(card) && flag(KEYS.anihub) ? ['anihub', 'uakino'] : ['uakino'];
     }
 
+    // --- saved Card choice (§4.7) ---
+
+    // Not registered via addParam, so Storage.field would return 'undefined'.
+    function choices() {
+      return core.readChoices(Lampa.Storage.get(KEYS.choices, ''));
+    }
+
+    function savedChoice(card) {
+      return choices()[core.choiceKey(card)];
+    }
+
+    function saveChoice(ctx, voice) {
+      var value = { source: ctx.source.id, studio: voice.studio, player: voice.player, t: new Date().getTime() };
+      Lampa.Storage.set(KEYS.choices, core.saveChoice(choices(), core.choiceKey(ctx.card), value));
+    }
+
     // --- flow ---
 
-    // The Programme plays a playlist item as is, so each item carries its own title and card.
+    // The Programme reads time to resume and calls handler to save; Lampa's own hash so marks match the core's.
+    function timeline(ctx, ep) {
+      return Lampa.Timeline.view(core.progressHash(core.progressOf(ctx.card, ctx.title, ep), Lampa.Utils.hash));
+    }
+
+    // The Programme plays a playlist item as is, so each item carries its own title, card and timeline.
     function playItem(ctx, ep) {
       var card = ctx.card;
-      return { title: (card.title || card.name || '') + ' — ' + ep.title, card: card };
+      return { title: (card.title || card.name || '') + ' — ' + ep.title, card: card, timeline: timeline(ctx, ep) };
     }
 
     function setStream(item, r) {
@@ -405,6 +468,7 @@
         }) : null;
         if (list) data.playlist = list;
         log('play', r.url);
+        saveChoice(ctx, voice);
         Lampa.Player.play(data);
         if (list) Lampa.Player.playlist(list);
       });
@@ -415,7 +479,9 @@
       if (voice.episodes.length === 1) return playEpisode(ctx, voice, voice.episodes[0]);
       ctx.menu.push({
         name: 'Серія',
-        items: voice.episodes.map(function (ep) { return { title: core.escapeHtml(ep.title), ep: ep }; }),
+        items: voice.episodes.map(function (ep) {
+          return { title: core.escapeHtml(ep.title), ep: ep, timeline: timeline(ctx, ep) };
+        }),
         select: function (item) { playEpisode(ctx, voice, item.ep); }
       });
     }
@@ -426,9 +492,13 @@
         voices = core.orderVoices(voices);
         // As the first visible level a lone Voice still shows: it carries the Source switch (A2).
         if (voices.length === 1 && !(ctx.menu.other && ctx.menu.empty())) return chooseVoice(ctx, voices[0]);
+        // Highlight only: Select focuses the first .selected item, the user still picks.
+        var last = core.pickVoice(voices, savedChoice(ctx.card));
         ctx.menu.push({
           name: 'Озвучка',
-          items: voices.map(function (v) { return { title: core.escapeHtml(core.voiceLabel(v)), voice: v }; }),
+          items: voices.map(function (v, i) {
+            return { title: core.escapeHtml(core.voiceLabel(v)), voice: v, selected: i === last };
+          }),
           select: function (item) { chooseVoice(ctx, item.voice); }
         });
       });

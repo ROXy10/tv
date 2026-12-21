@@ -345,6 +345,60 @@ var UAKCore = (function () {
     return voices.length ? voices : null;
   }
 
+  // --- uakino: Title page fallback (§4.4) ---
+
+  function otherFiles(root) {
+    return toArray(root.querySelectorAll('[data-file]')).map(function (li) {
+      return abs(li.getAttribute('data-file'));
+    }).filter(function (file) { return file && !playerOf(file); });
+  }
+
+  /** playlists.php body → data-file URLs of players other than ashdi, which the parsers skip. */
+  function otherPlayers(body) {
+    var data;
+    try {
+      data = JSON.parse(body);
+    } catch (e) {
+      return [];
+    }
+    return data && data.response ? otherFiles(doc(data.response)) : [];
+  }
+
+  function infoValue(root, label) {
+    var rows = toArray(root.querySelectorAll('.film-info .fi-item'));
+    for (var i = 0; i < rows.length; i++) {
+      if (text(rows[i].querySelector('.fi-label')) === label) return text(rows[i].querySelector('.fi-desc'));
+    }
+    return '';
+  }
+
+  /** Title page → { player, xfield, iframe, others }; see SPEC §4.4 for the order the plugin tries them in. */
+  function parseTitlePage(html) {
+    var root = doc(html);
+    var name = infoValue(root, 'Озвучення:') || 'ashdi';
+    var frames = toArray(root.querySelectorAll('iframe'));
+    var iframe = [];
+    var others = [];
+    for (var i = 0; i < frames.length; i++) {
+      var src = abs(frames[i].getAttribute('src') || frames[i].getAttribute('data-src'));
+      var id = frames[i].getAttribute('id') || '';
+      if (playerOf(src)) iframe.push(voice(name, [{ n: 1, title: name, file: src }]));
+      // Player iframes are id="pre-<host>" (pre-ashdivip); pre-trailer is the YouTube trailer.
+      else if (id.indexOf('pre-') === 0 && id !== 'pre-trailer') others.push(src);
+    }
+    var box = root.querySelector('.playlists-ajax[data-xfname]');
+    var xfname = box ? box.getAttribute('data-xfname') : '';
+    var prepared = root.querySelector('.playlists-player');
+    // Through parsePlaylist itself, so the page follows every playlist layout it knows.
+    var player = prepared ? parsePlaylist(JSON.stringify({ success: true, response: prepared.outerHTML })) : null;
+    return {
+      player: player,
+      xfield: !player && xfname && xfname !== 'playlist' ? xfname : null,
+      iframe: iframe.length ? iframe : null,
+      others: prepared ? others.concat(otherFiles(prepared)) : others
+    };
+  }
+
   // --- menu (§4.7) ---
 
   /** Ukrainian Voices first, then original / subtitles, each group in source order. */
@@ -355,6 +409,87 @@ var UAKCore = (function () {
 
   function voiceLabel(v) {
     return v.original ? v.name + ' · оригінал / субтитри' : v.name;
+  }
+
+  // --- saved Card choice: uak_choices = { '<movie|tv>_<id>': { source, studio, player, t } } ---
+
+  var CHOICES_MAX = 200;
+
+  // TMDB ids of films and serials overlap.
+  function choiceKey(card) {
+    return (cardKind(card) === 'movie' ? 'movie' : 'tv') + '_' + card.id;
+  }
+
+  /** Storage value (object, JSON string or junk) → choices object. */
+  function readChoices(raw) {
+    if (typeof raw === 'string') {
+      try {
+        raw = JSON.parse(raw);
+      } catch (e) {
+        return {};
+      }
+    }
+    return raw && typeof raw === 'object' && !(raw instanceof Array) ? raw : {};
+  }
+
+  /** New choices with key = value; over CHOICES_MAX the entry with the smallest t goes. Input is not mutated. */
+  function saveChoice(choices, key, value) {
+    var out = {};
+    var keys = [];
+    for (var k in choices) {
+      if (Object.prototype.hasOwnProperty.call(choices, k) && k !== key) {
+        out[k] = choices[k];
+        keys.push(k);
+      }
+    }
+    out[key] = value;
+    keys.sort(function (a, b) { return ((out[a] && out[a].t) || 0) - ((out[b] && out[b].t) || 0); });
+    for (var i = 0; i < keys.length - (CHOICES_MAX - 1); i++) delete out[keys[i]];
+    return out;
+  }
+
+  /** Index of the Voice to highlight: same studio + player, else same studio; -1 if none. Source is not compared. */
+  function pickVoice(voices, choice) {
+    if (!choice || !choice.studio) return -1;
+    var studio = -1;
+    for (var i = 0; i < voices.length; i++) {
+      if (voices[i].studio !== choice.studio) continue;
+      if (voices[i].player === choice.player) return i;
+      if (studio < 0) studio = i;
+    }
+    return studio;
+  }
+
+  // --- progress (§4.8) ---
+
+  /** Port of Lampa Utils.hash: Java String.hashCode, abs, as a string; '' → 0 (Timeline ignores it). */
+  function lampaHash(input) {
+    var s = (input || '') + '';
+    var h = 0;
+    if (!s.length) return h;
+    for (var i = 0; i < s.length; i++) {
+      h = ((h << 5) - h) + s.charCodeAt(i);
+      h = h & h;
+    }
+    return Math.abs(h) + '';
+  }
+
+  /**
+   * Timeline hash as in Lampa core: { season, episode, name } for an Episode, { name } (original title) for a film.
+   * hash defaults to lampaHash; the plugin passes Lampa.Utils.hash.
+   */
+  function progressHash(p, hash) {
+    hash = hash || lampaHash;
+    // Without ':' season 11 episode 2 and season 1 episode 12 collide.
+    return hash(p.season ? [p.season, p.season > 10 ? ':' : '', p.episode, p.name].join('') : p.name);
+  }
+
+  /** progressHash input for an Episode of a Title; Title.progressName (AniHub non-Season Title) replaces the Card name. */
+  function progressOf(card, title, ep) {
+    card = card || {};
+    title = title || {};
+    if (cardKind(card) === 'movie') return { name: card.original_title };
+    return { season: title.season || 1, episode: ep.n, name: title.progressName || card.original_name || card.original_title };
   }
 
   // --- players (§4.8) ---
@@ -621,8 +756,17 @@ var UAKCore = (function () {
     mergeTitles: mergeTitles,
     studioKey: studioKey,
     parsePlaylist: parsePlaylist,
+    parseTitlePage: parseTitlePage,
+    otherPlayers: otherPlayers,
     orderVoices: orderVoices,
     voiceLabel: voiceLabel,
+    choiceKey: choiceKey,
+    readChoices: readChoices,
+    saveChoice: saveChoice,
+    pickVoice: pickVoice,
+    lampaHash: lampaHash,
+    progressHash: progressHash,
+    progressOf: progressOf,
     quality: quality,
     extractAshdiFile: extractAshdiFile,
     sha256hex: sha256hex,
