@@ -108,6 +108,19 @@ test('pickVoice: no saved choice or no match → -1 (nothing is picked)', functi
   assert.equal(core.pickVoice(voices, { studio: '', player: 'ashdi', t: 1 }), -1);
 });
 
+test('orderSources: the saved Source goes first when it is available', function () {
+  assert.deepEqual(core.orderSources(['anihub', 'uakino'], { source: 'uakino', studio: 'x', player: 'ashdi', t: 1 }),
+    ['uakino', 'anihub']);
+  assert.deepEqual(core.orderSources(['anihub', 'uakino'], { source: 'anihub', studio: 'x', player: 'ashdi', t: 1 }),
+    ['anihub', 'uakino']);
+});
+
+test('orderSources: a saved Source that is not available, or no choice → the rule order as is', function () {
+  assert.deepEqual(core.orderSources(['uakino'], { source: 'anihub', studio: 'x', player: 'fenix', t: 1 }), ['uakino']);
+  assert.deepEqual(core.orderSources(['anihub', 'uakino'], undefined), ['anihub', 'uakino']);
+  assert.deepEqual(core.orderSources(['anihub', 'uakino'], { studio: 'x', player: 'ashdi', t: 1 }), ['anihub', 'uakino']);
+});
+
 test('progressHash: an AniHub OVA as season 1 with its own title ≠ season 1 of the Card', function () {
   assert.notEqual(
     core.progressHash({ season: 1, episode: 1, name: 'Shingeki no Kyojin: Kuinaki Sentaku' }),
