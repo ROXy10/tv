@@ -210,14 +210,42 @@ test('the switch works again from the replaced screen and Back still leads to th
 test('nothing found on the other Source → Noty, the screen stays with the remote on it, no menu', function () {
   var h = boot();
   anihubScreen(h);
+  var before = h.calls.net.length;
+  h.respond({ ok: EMPTY_SEARCH });
+  h.respond({ ok: EMPTY_SEARCH });
   h.respond({ ok: EMPTY_SEARCH });
   h.respond({ ok: EMPTY_SEARCH });
   button(h, 'source').trigger('hover:enter');
+  assert.equal(h.calls.net.length - before, 4, 'Card names, then the AniHub uk / en names');
   assert.deepEqual(h.calls.noty, ['RKino: нічого не знайдено']);
   assert.deepEqual(h.calls.select, []);
   assert.equal(button(h, 'source').text(), 'Джерело: AniHub');
   assert.deepEqual(h.calls.activity.map(function (a) { return a.type; }), ['push']);
   assert.equal(h.calls.toggle[h.calls.toggle.length - 1], 'content');
+  loaderBalanced(h);
+});
+
+test('Lampa in Russian: «Джерело» also searches uakino by the AniHub uk/en names and groups their Seasons', function () {
+  var h = boot();
+  var body = JSON.parse(fixture('anihub-search-imdb-frieren.json'));
+  body.items[1].title_ukrainian = 'Ходячі мерці';
+  body.items[1].title_english = 'The Walking Dead';
+  h.respond({ ok: JSON.stringify(body) });
+  h.respond({ ok: fixture('anihub-episode-sources.json') });
+  press(h, Object.assign({}, ANIME, { name: 'Ходячие мертвецы', original_name: 'ウォーキング・デッド' }));
+  var before = h.calls.net.length;
+  h.respond({ ok: EMPTY_SEARCH });
+  h.respond({ ok: EMPTY_SEARCH });
+  uakinoAnswers(h);
+  button(h, 'source').trigger('hover:enter');
+  var stories = h.calls.net.slice(before).filter(function (c) { return c.post; }).map(function (c) {
+    return decodeURIComponent(/story=([^&]*)/.exec(c.post)[1]) + (/from_page=(\d)/.test(c.post) ? ' p2' : '');
+  });
+  assert.deepEqual(stories, ['Ходячие мертвецы', 'ウォーキング・デッド', 'Ходячі мерці', 'The Walking Dead', 'Ходячі мерці p2']);
+  assert.deepEqual(h.calls.noty, []);
+  assert.equal(button(h, 'source').text(), 'Джерело: UAKino');
+  assert.equal(shownVoice(h), 'Сезон 1 • DniproFilm');
+  assert.ok(h.screen().find('.uak-tab').length > 1, 'Seasons are tabs');
   loaderBalanced(h);
 });
 
@@ -273,6 +301,8 @@ test('an ambiguous search on the other Source shows the «Тайтл» menu over
   h.respond({ ok: fixture('search-walking-dead.html') });
   h.respond({ ok: EMPTY_SEARCH });
   h.respond({ ok: fixture('search-walking-dead-p2.html') });
+  h.respond({ ok: EMPTY_SEARCH });
+  h.respond({ ok: EMPTY_SEARCH });
   button(h, 'source').trigger('hover:enter');
   var menu = h.lastSelect();
   assert.equal(menu.title, 'UAKino — Тайтл');

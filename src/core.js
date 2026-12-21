@@ -191,6 +191,29 @@ var UAKCore = (function () {
     return [card.title || card.name || '', card.original_title || card.original_name || ''];
   }
 
+  /** uak_alt: names another Source gave the Card (Lampa in Russian has no uk name), minus its own; unique. */
+  function altNames(card) {
+    var seen = {};
+    cardNames(card).forEach(function (n) { seen[norm(n)] = true; });
+    return ((card && card.uak_alt) || []).filter(function (n) {
+      var k = norm(n);
+      if (!k || seen[k]) return false;
+      seen[k] = true;
+      return true;
+    });
+  }
+
+  function searchNames(card) {
+    return cardNames(card).concat(altNames(card));
+  }
+
+  /** Card copy carrying a Title's names into the other Source's search. */
+  function withAltNames(card, title) {
+    var c = copyOwn({}, card);
+    c.uak_alt = (title && title.names) || [];
+    return c;
+  }
+
   function cardYear(card) {
     var y = parseInt(String((card && (card.release_date || card.first_air_date)) || '').slice(0, 4), 10);
     return isNaN(y) ? null : y;
@@ -225,7 +248,7 @@ var UAKCore = (function () {
 
   /** Points of a Title against the Card, best " / " variant of its name. */
   function scoreTitle(title, card) {
-    return bestName(titleVariants(title), cardNames(card).map(norm)) + yearScore(title.year, cardYear(card));
+    return bestName(titleVariants(title), searchNames(card).map(norm)) + yearScore(title.year, cardYear(card));
   }
 
   var MENU_MAX = 20;
@@ -252,7 +275,7 @@ var UAKCore = (function () {
    * no Season left → all results ranked as for a film, level Тайтл.
    */
   function groupSeasons(items, card) {
-    var names = cardNames(card).map(norm);
+    var names = searchNames(card).map(norm);
     var minYear = cardYear(card) ? cardYear(card) - 1 : 0;
     var seasons = [];
     for (var i = 0; i < items.length; i++) {
@@ -786,6 +809,8 @@ var UAKCore = (function () {
       year: a.year || null,
       season: isSeason ? null : 1,
       progressName: isSeason ? null : a.title_original || name,
+      // uk / en only: uakino names Titles so; romaji would cost a request for nothing.
+      names: [a.title_ukrainian, a.title_english].filter(Boolean),
       kind: kind,
       type: a.type,
       label: [name, ANIHUB_TYPES[a.type] || a.type, a.year].filter(Boolean).join(' · ')
@@ -930,6 +955,8 @@ var UAKCore = (function () {
     norm: norm,
     cardKind: cardKind,
     cardNames: cardNames,
+    altNames: altNames,
+    withAltNames: withAltNames,
     scoreTitle: scoreTitle,
     matchFilms: matchFilms,
     groupSeasons: groupSeasons,

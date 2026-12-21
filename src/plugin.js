@@ -333,22 +333,32 @@
         }, siteErr('uakino', err));
       }
 
-      // Sequential: uk name → original → page 2 of full pages; a film stops at the first auto-select.
+      // Sequential: uk name → original → page 2 of full pages → if still unsettled, the other Source's names; a film stops at the first auto-select.
       function search(card, ok, err) {
         var kind = core.cardKind(card);
         var names = core.cardNames(card);
+        var alt = core.altNames(card);
         var queries = [];
         if (names[0]) queries.push({ story: names[0], page: 1 });
         if (names[1] && core.norm(names[1]) !== core.norm(names[0])) queries.push({ story: names[1], page: 1 });
         var found = [];
         var next = 0;
 
+        function match() {
+          return kind === 'movie' ? core.matchFilms(found, card) : core.groupSeasons(found, card);
+        }
+
         function done() {
-          var m = kind === 'movie' ? core.matchFilms(found, card) : core.groupSeasons(found, card);
+          var m = match();
           ok(m.titles, m.auto, m.level);
         }
 
         function step() {
+          if (next >= queries.length && alt.length) {
+            var m = match();
+            if (!m.auto && m.level !== core.LEVEL.season) alt.forEach(function (n) { queries.push({ story: n, page: 1 }); });
+            alt = [];
+          }
           if (next >= queries.length) return done();
           var q = queries[next++];
           searchPage(q, kind, function (r) {
@@ -884,7 +894,7 @@
         // Shown on the same rule as «→ Шукати на <інше>»: only when the Card has another Source.
         if (ids[1]) {
           bar.append(button('source').text('Джерело: ' + data.source.name).on('hover:enter', function () {
-            openSource(data.card, [ids[1], ids[0]], 'content', true);
+            openSource(core.withAltNames(data.card, data.tabs[0]), [ids[1], ids[0]], 'content', true);
           }));
         }
         voiceBtn.on('hover:enter', function () { showVoiceSelect(ctx); });

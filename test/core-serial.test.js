@@ -64,6 +64,15 @@ test('groupSeasons: Ходячі мерці — only the main series, by Season 
   assert.equal(r.level, 'Сезон');
 });
 
+test('groupSeasons: a Card in Russian groups its Seasons by the uak_alt names another Source gave', function () {
+  var ru = { id: 1402, name: 'Ходячие мертвецы', original_name: 'ウォーキング・デッド', first_air_date: '2010-10-31' };
+  assert.equal(core.groupSeasons(walkingDead(), ru).level, 'Тайтл');
+  var card = core.withAltNames(ru, { names: ['Ходячі мерці', 'The Walking Dead', 'ходячие мертвецы'] });
+  assert.equal(ru.uak_alt, undefined, 'the Card itself stays as Lampa gave it');
+  assert.deepEqual(core.altNames(card), ['Ходячі мерці', 'The Walking Dead'], 'the Card own names are not repeated');
+  assert.deepEqual(core.groupSeasons(walkingDead(), card).titles.map(function (t) { return t.season; }), [1, 3, 5, 6]);
+});
+
 test('groupSeasons: Titles older than first_air_date − 1 are dropped (Дюна 2000 keeps 2021, not 1984)', function () {
   var items = core.parseSearch(fixture('search-dune-uk.html'), 'serial').items;
   var r = core.groupSeasons(items, { name: 'Дюна', original_name: 'Dune', first_air_date: '2000-12-03' });
