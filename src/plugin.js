@@ -562,6 +562,8 @@
     // --- Series screen (Екран Серій, §4.7): a Lampa activity for serial Cards ---
 
     var SCREEN = 'uak_series';
+    // Episode cards a row, as SCREEN_CSS lays them out.
+    var GRID_COLS = 4;
     var EYE = '<svg class="uak-ep__eye" viewBox="0 0 24 24" fill="currentColor"><path d="M12 5C6 5 2 12 2 12s4 7 10 7 10-7 ' +
       '10-7-4-7-10-7zm0 11a4 4 0 110-8 4 4 0 010 8z"/></svg>';
     // Lampa stores the activity object as JSON, so the live data stays here, keyed by uak_screen.
@@ -576,19 +578,34 @@
       Lampa.Activity[replace ? 'replace' : 'push']({ url: '', title: core.cardNames(data.card)[0], component: SCREEN, card: data.card, uak_screen: screenSeq });
     }
 
-    /** Lampa component (create/start/render/destroy); one grid of Episode cards of the current Voice. */
+    /** Lampa component (create/start/render/destroy): a tab per Title over the Episode cards of the current Voice. */
     function SeriesScreen(object) {
       var $ = env.$ || env.jQuery;
       var data = screens[object.uak_screen];
       var html = $('<div class="uak-series"></div>');
+      var tabsRow = $('<div class="uak-series__tabs"></div>');
       var grid = $('<div class="uak-series__grid"></div>');
       var bar = $('<div class="uak-series__buttons"></div>');
       var voiceBtn = button('voice');
+      // last: any element focused last (a button, tab or card); zone: where it is.
       var last = null;
+      var lastCard = null;
+      var zone = 'grid';
+      // Voices of the tabs opened on this screen, by tab index; gone with the screen.
+      var opened = [];
+      var cur = -1;
+      var ctx = null;
+      var shown = null;
 
       function button(name) {
         var el = $('<div class="uak-series__btn uak-series__btn--' + name + ' selector"></div>');
-        return el.on('hover:focus', function () { last = el[0]; });
+        return el.on('hover:focus', function () { focused(el[0], 'buttons'); });
+      }
+
+      function focused(el, where) {
+        last = el;
+        zone = where;
+        if (where === 'grid') lastCard = el;
       }
 
       // Select hides itself before onSelect and onBack, so both hand the remote back to the screen.
@@ -620,8 +637,10 @@
       }
 
       function draw(ctx, voice) {
+        if (last && $.contains(grid[0], last)) last = null;
+        lastCard = null;
+        shown = voice;
         grid.empty();
-        last = null;
         voiceBtn.text('Озвучка: ' + core.voiceName(voice));
         var meta = core.episodeMeta(ctx.title, voice);
         var backdrop = ctx.card.backdrop_path ? Lampa.Api.img(ctx.card.backdrop_path, 'w300') : '';
@@ -636,7 +655,7 @@
           el.find('.uak-ep__meta').text(meta);
           // Core Timeline.update redraws this bar by data-hash after the Програвач saves progress.
           el.find('.uak-ep__body').append(Lampa.Timeline.render(view));
-          el.on('hover:focus', function () { last = el[0]; });
+          el.on('hover:focus', function () { focused(el[0], 'grid'); });
           // A failure leaves the Noty; Loading.stop returns to this controller, so focus stays on the card.
           el.on('hover:enter', function () { playEpisode(ctx, voice, ep); });
           grid.append(el);
@@ -655,10 +674,54 @@
         else if (edge) Lampa.Controller.toggle(edge);
       }
 
+      // A long row scrolls itself: Navigator moves focus but does not scroll an overflow box.
+      function scrollTo(el) {
+        var box = tabsRow[0];
+        box.scrollLeft = Math.max(0, el.offsetLeft - (box.clientWidth - el.offsetWidth) / 2);
+      }
+
+      // Voice on a tab change: the one shown, its Studio, the saved choice, else the first.
+      function show(i) {
+        var voices = opened[i];
+        cur = i;
+        ctx.title = data.tabs[i];
+        ctx.voices = voices;
+        tabsRow.children().removeClass('uak-tab--active').eq(i).addClass('uak-tab--active');
+        draw(ctx, voices[Math.max(0, core.pickVoice(voices, savedChoice(data.card), shown))]);
+      }
+
+      // The remote stays on the tab; the redrawn grid is handed to the Navigator.
+      function switchTab(i) {
+        show(i);
+        Lampa.Controller.collectionSet(html);
+      }
+
+      // A failure or cancel keeps the previous tab: runTask closes the loader and the Noty is its own.
+      function openTab(i) {
+        if (i === cur) return;
+        if (opened[i]) return switchTab(i);
+        runTask(ctx.menu, function (ok, err) { data.source.open(data.tabs[i], ok, err); }, function (voices) {
+          opened[i] = core.orderVoices(voices);
+          switchTab(i);
+        });
+      }
+
+      function drawTabs() {
+        data.tabs.forEach(function (t, i) {
+          var el = $('<div class="uak-tab selector"></div>').text(core.tabLabel(t));
+          el.on('hover:focus', function () {
+            focused(el[0], 'tabs');
+            scrollTo(el[0]);
+          });
+          el.on('hover:enter', function () { openTab(i); });
+          tabsRow.append(el);
+        });
+      }
+
       this.create = function () {
         // Restored after a restart, the screen has no data and stays empty.
         if (!data) return;
-        var ctx = { card: data.card, source: data.source, title: data.title, voices: data.voices, menu: { reshow: function () {} } };
+        ctx = { card: data.card, source: data.source, title: data.title, voices: data.voices, menu: { reshow: function () {} } };
         var ids = data.ids;
         // Shown on the same rule as «→ Шукати на <інше>»: only when the Card has another Source.
         if (ids[1]) {
@@ -667,22 +730,36 @@
           }));
         }
         voiceBtn.on('hover:enter', function () { chooseVoice(ctx); });
-        html.append(head(data.card, data.source.name), bar.append(voiceBtn), grid);
-        draw(ctx, data.voices[Math.max(0, core.pickVoice(data.voices, savedChoice(data.card)))]);
+        drawTabs();
+        html.append(head(data.card, data.source.name), bar.append(voiceBtn), tabsRow, grid);
+        var i = data.tabs.indexOf(data.title);
+        opened[i] = data.voices;
+        show(i);
         Lampa.Timeline.listener.follow('update', onTimeline);
       };
 
+      function focusOn(el) {
+        Lampa.Controller.collectionFocus(el, html);
+      }
+
+      // Between the grid and the tabs the remote goes to the active tab and back to the card it left, not by geometry.
       this.start = function () {
         Lampa.Controller.add('content', {
           toggle: function () {
             Lampa.Controller.collectionSet(html);
             // First visit: the first Episode, not the buttons above the grid.
-            Lampa.Controller.collectionFocus(last || grid.find('.selector')[0], html);
+            focusOn(last || grid.find('.selector')[0]);
           },
           left: function () { move('left', 'menu'); },
           right: function () { move('right'); },
-          up: function () { move('up', 'head'); },
-          down: function () { move('down'); },
+          up: function () {
+            if (zone === 'grid' && grid.children().index(lastCard) < GRID_COLS) focusOn(tabsRow.find('.uak-tab--active')[0]);
+            else move('up', 'head');
+          },
+          down: function () {
+            if (zone === 'tabs') focusOn(lastCard || grid.find('.selector')[0]);
+            else move('down');
+          },
           back: function () { Lampa.Activity.backward(); }
         });
         Lampa.Controller.toggle('content');
@@ -778,6 +855,10 @@
       '.uak-series__buttons{display:flex;margin-bottom:1em}' +
       '.uak-series__btn{padding:.5em 1em;margin-right:.8em;border-radius:.4em;background:rgba(255,255,255,.1)}' +
       '.uak-series__btn.focus{background:#fff;color:#000}' +
+      '.uak-series__tabs{position:relative;display:flex;overflow-x:auto;white-space:nowrap;margin-bottom:1em;scrollbar-width:none}' +
+      '.uak-series__tabs::-webkit-scrollbar{display:none}' +
+      '.uak-tab{flex-shrink:0;padding:.5em 1.1em;margin-right:.6em;border-radius:1em;background:rgba(255,255,255,.08)}' +
+      '.uak-tab--active{background:rgba(255,255,255,.25)}.uak-tab.focus{background:#fff;color:#000}' +
       '.uak-series__grid{display:flex;flex-wrap:wrap;margin:0 -.5em}' +
       '.uak-ep{position:relative;width:calc(25% - 1em);margin:.5em;border-radius:.6em;overflow:hidden;background:#1d1d1d}' +
       '.uak-ep.focus{box-shadow:0 0 0 .25em #fff}' +

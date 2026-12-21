@@ -440,6 +440,12 @@ var UAKCore = (function () {
     return [names[1] !== names[0] ? names[1] : '', cardYear(card), sourceName].filter(Boolean).join(' · ');
   }
 
+  /** Tab of a Title: «Сезон N» for uakino, «<Тип> · <рік>» for AniHub. */
+  function tabLabel(title) {
+    if (title.source !== 'anihub') return LEVEL.season + ' ' + (title.season || 1);
+    return [ANIHUB_TYPES[title.type] || title.type, title.year].filter(Boolean).join(' · ');
+  }
+
   /** Voice name without the "(1-6)" Episode range of a uakino Voice. */
   function voiceName(voice) {
     return String(voice.name || '').replace(/\s*\([^)]*\)\s*$/, '');
@@ -481,8 +487,16 @@ var UAKCore = (function () {
     return out;
   }
 
-  /** Index of the Voice to highlight: same studio + player, else same studio; -1 if none. Source is not compared. */
-  function pickVoice(voices, choice) {
+  /**
+   * Index of the Voice to pick: same studio + player, else same studio; -1 if none. Source is not compared.
+   * current (the Voice shown before a tab change) is matched the same way before the saved choice.
+   */
+  function pickVoice(voices, choice, current) {
+    var i = matchVoice(voices, current);
+    return i >= 0 ? i : matchVoice(voices, choice);
+  }
+
+  function matchVoice(voices, choice) {
     if (!choice || !choice.studio) return -1;
     var studio = -1;
     for (var i = 0; i < voices.length; i++) {
@@ -830,6 +844,7 @@ var UAKCore = (function () {
     orderVoices: orderVoices,
     voiceLabel: voiceLabel,
     episodeMeta: episodeMeta,
+    tabLabel: tabLabel,
     voiceName: voiceName,
     cardMeta: cardMeta,
     watched: watched,

@@ -77,6 +77,8 @@ test('without a saved choice the Voice list highlights nothing; the remote reach
   var h = boot();
   searchWalkingDead(h);
   assert.equal(button(h, 'voice').text(), 'Озвучка: DniproFilm');
+  // Grid → tabs → buttons.
+  h.key('up');
   h.key('up');
   h.key('enter');
   assert.deepEqual(h.lastSelect().items.map(function (i) { return !!i.selected; }), [false, false, false, false]);
@@ -87,6 +89,7 @@ test('picking a Voice redraws the grid with no request and keeps the focus on th
   searchWalkingDead(h);
   var before = h.calls.net.length;
   h.key('up');
+  h.key('up');
   h.key('enter');
   h.lastSelect().onSelect(h.lastSelect().items[2]);
   assert.equal(h.calls.net.length, before, 'no request');
@@ -94,6 +97,7 @@ test('picking a Voice redraws the grid with no request and keeps the focus on th
   assert.equal(button(h, 'voice').text(), 'Озвучка: Субтитри');
   assert.equal(h.calls.toggle[h.calls.toggle.length - 1], 'content');
   assert.equal(h.focused(), button(h, 'voice')[0]);
+  h.key('down');
   h.key('down');
   h.respond({ ok: fixture('ashdi-serial.html') });
   h.key('enter');
@@ -104,6 +108,7 @@ test('picking a Voice redraws the grid with no request and keeps the focus on th
 test('Back from the Voice list returns the remote to the screen, the grid unchanged', function () {
   var h = boot();
   searchWalkingDead(h);
+  h.key('up');
   h.key('up');
   h.key('enter');
   h.lastSelect().onBack();
