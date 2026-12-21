@@ -20,7 +20,7 @@ function subscribe() {
   };
 }
 
-// Stand-in for Lampa's geometric Navigator: left/right step by one, up/down by a row of GRID_COLS.
+// Stand-in for Lampa's geometric Navigator: left/right within a row, up/down to the row above / below.
 var GRID_COLS = 4;
 
 // Lampa Utils.hash (src/utils/utils.js).
@@ -107,14 +107,38 @@ function makeEnv(opts) {
     object.activity.render().remove();
   }
 
+  // Selectors sharing a parent form a row; a *__grid parent wraps every GRID_COLS.
+  function rows() {
+    var out = [];
+    var prev = null;
+    collection.forEach(function (el) {
+      var p = el.parentNode;
+      var row = out[out.length - 1];
+      if (p !== prev || (/__grid\b/.test(p.className) && row.length === GRID_COLS)) out.push(row = []);
+      prev = p;
+      row.push(el);
+    });
+    return out;
+  }
+
+  function target(dir) {
+    var r = rows();
+    for (var y = 0; y < r.length; y++) {
+      var x = r[y].indexOf(focused);
+      if (x < 0) continue;
+      if (dir === 'left') return r[y][x - 1];
+      if (dir === 'right') return r[y][x + 1];
+      var row = r[y + (dir === 'up' ? -1 : 1)];
+      return row && row[Math.min(x, row.length - 1)];
+    }
+  }
+
   var Navigator = {
-    canmove: function (dir) {
-      var i = collection.indexOf(focused) + ({ left: -1, right: 1, up: -GRID_COLS, down: GRID_COLS })[dir];
-      return i >= 0 && i < collection.length;
-    },
+    canmove: function (dir) { return !!target(dir); },
     move: function (dir) {
       calls.navigator.push(dir);
-      if (Navigator.canmove(dir)) focus(collection[collection.indexOf(focused) + ({ left: -1, right: 1, up: -GRID_COLS, down: GRID_COLS })[dir]]);
+      var t = target(dir);
+      if (t) focus(t);
     },
     focus: focus
   };
