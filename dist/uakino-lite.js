@@ -1398,32 +1398,76 @@ if (typeof module !== 'undefined' && module.exports) module.exports = UAKCore;
     var BUTTON_HTML = '<div class="full-start__button selector view--uak" data-subtitle="UAKino Lite">' +
       ICON + '<span>UAKino</span></div>';
 
-    // In the current layout .view--torrent sits in the hidden list behind "Смотреть", so the button shows up there.
+    var FLAG_ICON = '<svg viewBox="0 0 24 16"><rect width="24" height="8" fill="#0057B7"/>' +
+      '<rect y="8" width="24" height="8" fill="#FFD700"/></svg>';
+    var FLAG_HTML = '<div class="full-start__button selector uak-flag">' + FLAG_ICON + '<span>UAKino</span></div>';
+
+    /**
+     * The visible flag button opens the row of .full-start-new__buttons; the plain one goes after .view--torrent,
+     * which in the current layout sits in the hidden list behind "Смотреть", so it shows up there as an item.
+     */
     function addButton(e) {
       if (e.type !== 'complite') return;
       try {
+        var $ = env.$ || env.jQuery;
         var root = e.object.activity.render();
-        if (root.find('.view--uak').length) return;
-        var btn = (env.$ || env.jQuery)(BUTTON_HTML);
         var card = e.data.movie;
-        btn.on('hover:enter', function () { onButton(card); });
-        var torrent = root.find('.view--torrent');
-        if (torrent.length) {
-          torrent.first().after(btn);
-          return;
+        var box = root.find('.full-start-new__buttons').first();
+        if (box.length && !root.find('.uak-flag').length) {
+          var flag = $(FLAG_HTML).data('uakOwn', true);
+          box.prepend(flag.on('hover:enter', function () {
+            flag.data('uakOwn', true);
+            onButton(card);
+          }));
         }
-        var box = root.find('.full-start-new__buttons');
-        if (!box.length) box = root.find('.full-start__buttons');
-        box.first().append(btn);
+        if (root.find('.view--uak').length) return;
+        var btn = $(BUTTON_HTML).on('hover:enter', function () { onButton(card); });
+        var torrent = root.find('.view--torrent');
+        // Without .view--torrent the new layout already has the flag button; only the old one gets this.
+        if (torrent.length) torrent.first().after(btn);
+        else if (!box.length) root.find('.full-start__buttons').first().append(btn);
       } catch (err) {
         // Subscribe.send stops at the first throw, which would break other plugins' listeners.
         log('button failed', err && err.message);
       }
     }
 
+    /**
+     * Core re-prepends its priority button and focuses this.last || the first button on every full_start toggle (§4.9).
+     * Ours takes the focus back unless another button was pressed since: core's this.last never tracks ours.
+     */
+    function onToggle(e) {
+      if (e.name !== 'full_start') return;
+      try {
+        var root = Lampa.Activity.active().activity.render();
+        var flag = root.find('.uak-flag').first();
+        if (!flag.length) return;
+        flag.siblings('.selector').each(function () {
+          var other = (env.$ || env.jQuery)(this);
+          if (other.data('uakSeen')) return;
+          other.data('uakSeen', true).on('hover:enter', function () { flag.data('uakOwn', false); });
+        });
+        if (flag.prev().length) flag.parent().prepend(flag);
+        if (flag.data('uakOwn')) Lampa.Controller.collectionFocus(flag[0], root);
+      } catch (err) {
+        log('button toggle failed', err && err.message);
+      }
+    }
+
+    // Core hides the label of unfocused row buttons with 0,3,1 specificity; ours is wide, so it outranks that.
+    var FLAG_CSS = '.full-start-new__buttons .full-start__button.uak-flag.selector span{display:inline}' +
+      '.full-start__button.uak-flag>svg{height:1em;border-radius:0.15em}';
+
+    function addStyle() {
+      var $ = env.$ || env.jQuery;
+      if (!$('#uak-style').length) $('head').append($('<style id="uak-style"></style>').text(FLAG_CSS));
+    }
+
     function init() {
       addSettings();
+      addStyle();
       Lampa.Listener.follow('full', addButton);
+      if (Lampa.Controller.listener) Lampa.Controller.listener.follow('toggle', onToggle);
     }
 
     function start() {
