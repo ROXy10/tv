@@ -259,7 +259,7 @@ var UAKCore = (function () {
       if (!sameName(items[i], names) || (items[i].year && items[i].year < minYear)) continue;
       var t = copyOwn({}, items[i]);
       t.season = t.season || 1;
-      t.label = LEVEL.season + ' ' + t.season + (t.year ? ' (' + t.year + ')' : '');
+      t.label = seasonLabel(t) + (t.year ? ' (' + t.year + ')' : '');
       seasons.push({ t: t, i: i });
     }
     if (!seasons.length) {
@@ -484,9 +484,14 @@ var UAKCore = (function () {
     return [names[1] !== names[0] ? names[1] : '', cardYear(card), sourceName].filter(Boolean).join(' · ');
   }
 
+  /** «Сезон N»; a Title without a number is Season 1. */
+  function seasonLabel(title) {
+    return LEVEL.season + ' ' + ((title && title.season) || 1);
+  }
+
   /** Tab of a Title: «Сезон N» for uakino, «<Тип> · <рік>» for AniHub. */
   function tabLabel(title) {
-    if (title.source !== 'anihub') return LEVEL.season + ' ' + (title.season || 1);
+    if (title.source !== 'anihub') return seasonLabel(title);
     return [ANIHUB_TYPES[title.type] || title.type, title.year].filter(Boolean).join(' · ');
   }
 
@@ -497,7 +502,7 @@ var UAKCore = (function () {
 
   /** "Сезон N • Студія" under an Episode card. */
   function episodeMeta(title, voice) {
-    return LEVEL.season + ' ' + ((title && title.season) || 1) + ' • ' + voiceName(voice);
+    return seasonLabel(title) + ' • ' + voiceName(voice);
   }
 
   /** Index of the tab to open first: the saved choice's Title (same Source), else 0. */
@@ -530,13 +535,13 @@ var UAKCore = (function () {
   /**
    * What the Series screen does when the external Програвач returns ep with percent: { next } counts down to it,
    * { tab } focuses the next Title's tab after the last Episode, null does nothing.
-   * o = { percent, active, enabled (playlist_next), voice, ep, tab, tabs (count) }.
+   * o = { percent, active, enabled (playlist_next), voice, ep, tab, tabCount }.
    */
   function autoNext(o) {
     if (!o.active || !watched(o.percent)) return null;
     var next = nextEpisode(o.voice, o.ep);
     if (next) return o.enabled ? { next: next } : null;
-    return o.tab + 1 < o.tabs ? { tab: o.tab + 1 } : null;
+    return o.tab + 1 < o.tabCount ? { tab: o.tab + 1 } : null;
   }
 
   // --- saved Card choice: uak_choices = { '<movie|tv>_<id>': { source, studio, player, title, t } } ---

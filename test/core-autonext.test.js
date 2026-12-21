@@ -10,7 +10,7 @@ var E3 = { n: 3, title: 'Серія 3' };
 var VOICE = { name: 'DniproFilm (1-3)', episodes: [E1, E2, E3] };
 
 function step(o) {
-  return core.autoNext(Object.assign({ percent: 95, active: true, enabled: true, voice: VOICE, ep: E1, tab: 0, tabs: 3 }, o));
+  return core.autoNext(Object.assign({ percent: 95, active: true, enabled: true, voice: VOICE, ep: E1, tab: 0, tabCount: 3 }, o));
 }
 
 test('autoNext: ≥ 90 % on an active screen with playlist_next on → the countdown to the next Episode', function () {
