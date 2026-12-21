@@ -73,6 +73,30 @@ test('groupSeasons: a Card in Russian groups its Seasons by the uak_alt names an
   assert.deepEqual(core.groupSeasons(walkingDead(), card).titles.map(function (t) { return t.season; }), [1, 3, 5, 6]);
 });
 
+// The live uakino answers for «Річер» / «Reacher» (21.12.2026): the site names the serial «Джек Річер».
+var REACHER = [
+  { id: 35617, title: 'Джек Річер 4 сезон', year: 2026, season: 4 },
+  { id: 26631, title: 'Джек Річер 3 сезон', year: 2025, season: 3 },
+  { id: 1841, title: 'Джек Річер: Не відступай', year: 2016, season: null },
+  { id: 447, title: 'Джек Річер', year: 2012, season: null },
+  { id: 26192, title: 'Дикі Скрічери 4 сезон', year: 2022, season: 4 },
+  { id: 19228, title: 'Джек Річер 2 сезон', year: 2023, season: 2 },
+  { id: 13929, title: 'Дикі Скрічери 3 сезон', year: 2021, season: 3 },
+  { id: 15000, title: 'Джек Річер 1 сезон', year: 2022, season: 1 }
+];
+
+test('groupSeasons: no exact name → the one fuller name holding the Card name as words («Джек Річер» for «Річер»)', function () {
+  var r = core.groupSeasons(REACHER, { name: 'Річер', original_name: 'Reacher', first_air_date: '2022-02-03' });
+  assert.equal(r.level, 'Сезон');
+  assert.deepEqual(r.titles.map(function (t) { return t.label; }),
+    ['Сезон 1 (2022)', 'Сезон 2 (2023)', 'Сезон 3 (2025)', 'Сезон 4 (2026)'], '«Дикі Скрічери» only contain the letters');
+});
+
+test('groupSeasons: several fuller names holding the Card name stay a «Тайтл» menu (spin-offs)', function () {
+  var r = core.groupSeasons(walkingDead(), { name: 'Мерці', first_air_date: '2010-10-31' });
+  assert.equal(r.level, 'Тайтл');
+});
+
 test('groupSeasons: Titles older than first_air_date − 1 are dropped (Дюна 2000 keeps 2021, not 1984)', function () {
   var items = core.parseSearch(fixture('search-dune-uk.html'), 'serial').items;
   var r = core.groupSeasons(items, { name: 'Дюна', original_name: 'Dune', first_air_date: '2000-12-03' });

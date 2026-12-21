@@ -169,7 +169,8 @@ var UAKCore = (function () {
   var CYRILLIC = /[Ѐ-ӿ]/;
   var NOT_ALNUM = /[^0-9a-zÀ-ɏЀ-ӿ]/g;
 
-  function norm(s) {
+  /** norm, keeping word breaks as single spaces. */
+  function normWords(s) {
     var words = String(s || '').toLowerCase()
       .replace(/ё/g, 'е')
       .replace(/\(?\s*\d+\s*сезон\s*\)?/g, ' ')
@@ -179,7 +180,11 @@ var UAKCore = (function () {
         words[i] = words[i].replace(/[aceiopxy]/g, function (ch) { return HOMOGLYPHS[ch]; });
       }
     }
-    return words.join('').replace(NOT_ALNUM, '');
+    return words.join(' ').replace(NOT_ALNUM, ' ').replace(/\s+/g, ' ').replace(/^ | $/g, '');
+  }
+
+  function norm(s) {
+    return normWords(s).replace(/ /g, '');
   }
 
   function cardKind(card) {
@@ -274,16 +279,44 @@ var UAKCore = (function () {
    * Serial Titles → { titles: Seasons by number labelled "Сезон N (рік)", auto: the only Season or null, level: Сезон };
    * no Season left → all results ranked as for a film, level Тайтл.
    */
-  function groupSeasons(items, card) {
-    var names = searchNames(card).map(norm);
-    var minYear = cardYear(card) ? cardYear(card) - 1 : 0;
+  /** The normalized " / " variant of a Title holding one of the names as whole words, else ''. */
+  function wordMatch(title, words) {
+    var variants = titleVariants(title);
+    for (var i = 0; i < variants.length; i++) {
+      var v = normWords(variants[i]);
+      for (var j = 0; j < words.length; j++) {
+        if (words[j] && (' ' + v + ' ').indexOf(' ' + words[j] + ' ') !== -1) return v;
+      }
+    }
+    return '';
+  }
+
+  function collectSeasons(items, minYear, keep) {
     var seasons = [];
     for (var i = 0; i < items.length; i++) {
-      if (!sameName(items[i], names) || (items[i].year && items[i].year < minYear)) continue;
+      if ((items[i].year && items[i].year < minYear) || !keep(items[i])) continue;
       var t = copyOwn({}, items[i]);
       t.season = t.season || 1;
       t.label = seasonLabel(t) + (t.year ? ' (' + t.year + ')' : '');
       seasons.push({ t: t, i: i });
+    }
+    return seasons;
+  }
+
+  function groupSeasons(items, card) {
+    var names = searchNames(card).map(norm);
+    var minYear = cardYear(card) ? cardYear(card) - 1 : 0;
+    var seasons = collectSeasons(items, minYear, function (t) { return sameName(t, names); });
+    if (!seasons.length) {
+      // uakino's fuller name («Джек Річер» for «Річер»); several such names are spin-offs, so ambiguous.
+      var words = searchNames(card).map(normWords);
+      var bases = {};
+      var loose = collectSeasons(items, minYear, function (t) {
+        var v = wordMatch(t, words);
+        if (v) bases[v] = true;
+        return !!v;
+      });
+      if (Object.keys(bases).length === 1) seasons = loose;
     }
     if (!seasons.length) {
       var m = matchFilms(items, card);
