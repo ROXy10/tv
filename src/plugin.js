@@ -26,6 +26,14 @@
       Lampa.Noty.show('UAKino: ' + text);
     }
 
+    /** err callback that tags the error with its site for errorText. */
+    function siteErr(site, err) {
+      return function (e) {
+        e.site = site;
+        err(e);
+      };
+    }
+
     /** A step or status: console like log(), plus a Noty under uak_debug (single requests stay console-only). */
     function logStep() {
       log.apply(null, arguments);
@@ -34,9 +42,13 @@
 
     // --- net ---
 
-    // Not registered via addParam, so Storage.field would return 'undefined'.
+    // For keys not registered via addParam, where Storage.field would return 'undefined'.
+    function stored(key) {
+      return Lampa.Storage.get(key, '');
+    }
+
     function devProxy() {
-      return String(Lampa.Storage.get(KEYS.devProxy, '') || '');
+      return String(stored(KEYS.devProxy) || '');
     }
 
     function hasNative() {
@@ -192,11 +204,11 @@
         /** After an error with no level yet, the switch alone stays reachable (§4.9). */
         reshow: function (failed) {
           if (stack.length) show(stack[stack.length - 1]);
-          else if (failed && other) menu.push({ name: 'Тайтл', items: [], select: function () {} });
+          else if (failed && other) menu.push({ name: core.LEVEL.title, items: [], select: function () {} });
           else Lampa.Controller.toggle(back);
         },
-        empty: function () { return !stack.length; },
-        other: other
+        /** True when the next pushed level is the first visible one and carries the Source switch. */
+        switchNext: function () { return !!other && !stack.length; }
       };
       return menu;
     }
@@ -221,17 +233,11 @@
           if (!r) return err({ code: 'nofile' });
           if (r.encoded) return err({ code: 'encoded' });
           ok(r);
-        }, function (e) {
-          e.site = 'ashdi';
-          err(e);
-        });
+        }, siteErr('ashdi', err));
       },
       // The playback token is bound to the User-Agent, so both requests rely on the same client default.
       fenix: function (url, referer, ok, err) {
-        function fenixErr(e) {
-          e.site = 'fenix';
-          err(e);
-        }
+        var fenixErr = siteErr('fenix', err);
         srcRequest(url, {}, function (html) {
           var p = core.parseFenixPage(html);
           if (!p) return err({ code: 'nofile' });
@@ -253,14 +259,17 @@
       for (var i = 0; i < urls.length; i++) log('skipped: player not supported', urls[i]);
     }
 
-    function makeUakino() {
-      function uakErr(err) {
-        return function (e) {
-          e.site = 'uakino';
-          err(e);
-        };
-      }
+    /** Gives each Episode resolve() through its Voice's Player, with the Source referer. */
+    function playable(voices, referer) {
+      voices.forEach(function (v) {
+        v.episodes = v.episodes.map(function (ep) {
+          return { n: ep.n, title: ep.title, resolve: function (ok, err) { players[v.player](ep.file, referer, ok, err); } };
+        });
+      });
+      return voices;
+    }
 
+    function makeUakino() {
       function searchPage(q, kind, ok, err) {
         var host = uakHost();
         var post = 'do=search&subaction=search&story=' + encodeURIComponent(q.story) +
@@ -269,7 +278,7 @@
           var r = core.parseSearch(html, kind);
           for (var i = 0; i < r.items.length; i++) r.items[i].url = core.rewriteHost(r.items[i].url, host);
           ok(r);
-        }, uakErr(err));
+        }, siteErr('uakino', err));
       }
 
       // Sequential: uk name → original → page 2 of full pages; a film stops at the first auto-select.
@@ -304,24 +313,13 @@
         step();
       }
 
-      function episode(ep, referer) {
-        return {
-          n: ep.n,
-          title: ep.title,
-          resolve: function (ok, err) { players.ashdi(ep.file, referer, ok, err); }
-        };
-      }
-
       // playlists.php → on failure the Title page: player on it → xfield from data-xfname → ashdi iframe (§4.4).
       function open(title, ok, err) {
         var host = uakHost();
         var page = core.rewriteHost(title.url, host);
 
         function done(voices) {
-          for (var i = 0; i < voices.length; i++) {
-            voices[i].episodes = voices[i].episodes.map(function (ep) { return episode(ep, host + '/'); });
-          }
-          ok(voices);
+          ok(playable(voices, host + '/'));
         }
 
         function noPlaylist() {
@@ -367,13 +365,6 @@
     }
 
     function makeAnihub() {
-      function aniErr(err) {
-        return function (e) {
-          e.site = 'anihub';
-          err(e);
-        };
-      }
-
       // IMDb first, then the original and the Ukrainian name; the first query with Titles wins (≤ 3 requests).
       function search(card, ok, err) {
         var names = core.cardNames(card);
@@ -386,23 +377,15 @@
         }
         var next = 0;
         function step() {
-          if (next >= queries.length) return ok([], null, 'Тайтл');
+          if (next >= queries.length) return ok([], null, core.LEVEL.title);
           var q = queries[next++];
           srcRequest(core.ANIHUB_API + '/anime?' + q.q + '&page_size=20', {}, function (body) {
             var r = core.anihubTitles(body, card, q.byName);
             if (r.titles.length) return ok(r.titles, r.auto, r.level);
             step();
-          }, aniErr(err));
+          }, siteErr('anihub', err));
         }
         step();
-      }
-
-      function episode(ep, player) {
-        return {
-          n: ep.n,
-          title: ep.title,
-          resolve: function (ok, err) { players[player](ep.file, core.ANIHUB_SITE + '/', ok, err); }
-        };
       }
 
       function open(title, ok, err) {
@@ -412,14 +395,11 @@
           logOthers(r.skipped);
           if (title.season === null) title.season = r.season;
           if (!r.voices.length) return err({ code: 'nofile' });
-          r.voices.forEach(function (v) {
-            v.episodes = v.episodes.map(function (ep) { return episode(ep, v.player); });
-          });
-          ok(r.voices);
+          ok(playable(r.voices, core.ANIHUB_SITE + '/'));
         }, function (e) {
           // 404 here means the key or the endpoint changed (ADR 0001), not a missing Title.
           if (e.status === 404) e.code = 'anihubkey';
-          aniErr(err)(e);
+          siteErr('anihub', err)(e);
         });
       }
 
@@ -436,9 +416,8 @@
 
     // --- saved Card choice (§4.7) ---
 
-    // Not registered via addParam, so Storage.field would return 'undefined'.
     function choices() {
-      return core.readChoices(Lampa.Storage.get(KEYS.choices, ''));
+      return core.readChoices(stored(KEYS.choices));
     }
 
     function savedChoice(card) {
@@ -459,8 +438,7 @@
 
     // The Програвач plays a playlist item as is, so each item carries its own title, card and timeline.
     function playItem(ctx, ep) {
-      var card = ctx.card;
-      return { title: (card.title || card.name || '') + ' — ' + ep.title, card: card, timeline: timeline(ctx, ep) };
+      return { title: core.cardNames(ctx.card)[0] + ' — ' + ep.title, card: ctx.card, timeline: timeline(ctx, ep) };
     }
 
     function setStream(item, r) {
@@ -505,7 +483,7 @@
     function chooseVoice(ctx, voice) {
       if (voice.episodes.length === 1) return playEpisode(ctx, voice, voice.episodes[0]);
       ctx.menu.push({
-        name: 'Серія',
+        name: core.LEVEL.episode,
         items: voice.episodes.map(function (ep) {
           return { title: core.escapeHtml(ep.title), ep: ep, timeline: timeline(ctx, ep) };
         }),
@@ -518,11 +496,11 @@
         ctx.title = title;
         voices = core.orderVoices(voices);
         // As the first visible level a lone Voice still shows: it carries the Source switch (A2).
-        if (voices.length === 1 && !(ctx.menu.other && ctx.menu.empty())) return chooseVoice(ctx, voices[0]);
+        if (voices.length === 1 && !ctx.menu.switchNext()) return chooseVoice(ctx, voices[0]);
         // Highlight only: Select focuses the first .selected item, the user still picks.
         var last = core.pickVoice(voices, savedChoice(ctx.card));
         ctx.menu.push({
-          name: 'Озвучка',
+          name: core.LEVEL.voice,
           items: voices.map(function (v, i) {
             return { title: core.escapeHtml(core.voiceLabel(v)), voice: v, selected: i === last };
           }),
@@ -539,7 +517,7 @@
         run: function () { openSource(card, [ids[1], ids[0]], back); }
       };
       var ctx = { card: card, source: source, menu: makeMenu(back, source.name, other) };
-      logStep('open', source.id, card.id, card.title || card.name, netMode());
+      logStep('open', source.id, card.id, core.cardNames(card)[0], netMode());
       runTask(ctx.menu, function (ok, err) { source.search(card, ok, err); }, function (titles, auto, level) {
         if (!titles.length) {
           noty(core.errorText({ code: 'notfound' }));
@@ -547,7 +525,7 @@
         }
         if (auto) return openTitle(ctx, auto);
         ctx.menu.push({
-          name: level || 'Тайтл',
+          name: level || core.LEVEL.title,
           items: titles.map(function (t) { return { title: core.escapeHtml(t.label || core.titleLabel(t)), item: t }; }),
           select: function (it) { openTitle(ctx, it.item); }
         });

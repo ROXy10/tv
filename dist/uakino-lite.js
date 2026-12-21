@@ -14,13 +14,29 @@ var UAKCore = (function () {
     choices: 'uak_choices'
   };
   var PROXY_HEADER_PREFIX = 'X-Uak-H-';
+  // Menu level names (§4.7).
+  var LEVEL = { title: 'Тайтл', season: 'Сезон', voice: 'Озвучка', episode: 'Серія' };
+
+  // --- objects ---
+
+  function own(o, k) {
+    return Object.prototype.hasOwnProperty.call(o, k);
+  }
+
+  /** Copies src's own properties onto out, keys prefixed; returns out. */
+  function copyOwn(out, src, prefix) {
+    for (var k in src) {
+      if (own(src, k)) out[(prefix || '') + k] = src[k];
+    }
+    return out;
+  }
 
   // --- net ---
 
   function hasHeader(headers, name) {
     var low = name.toLowerCase();
     for (var k in headers) {
-      if (headers.hasOwnProperty(k) && k.toLowerCase() === low) return true;
+      if (own(headers, k) && k.toLowerCase() === low) return true;
     }
     return false;
   }
@@ -30,22 +46,10 @@ var UAKCore = (function () {
     return base + '?url=' + encodeURIComponent(url);
   }
 
-  function proxyHeaders(headers) {
-    var out = {};
-    for (var k in headers) {
-      if (headers.hasOwnProperty(k)) out[PROXY_HEADER_PREFIX + k] = headers[k];
-    }
-    return out;
-  }
-
   /** Turns request() opts into Lampa.Reguest arguments; proxy is the dev proxy address or ''. */
   function buildRequest(url, opts, proxy) {
     opts = opts || {};
-    var headers = {};
-    var src = opts.headers || {};
-    for (var k in src) {
-      if (src.hasOwnProperty(k)) headers[k] = src[k];
-    }
+    var headers = copyOwn({}, opts.headers);
     if (opts.referer) headers['Referer'] = opts.referer;
     if (opts.origin) headers['Origin'] = opts.origin;
     if (opts.ajax) headers['X-Requested-With'] = 'XMLHttpRequest';
@@ -54,7 +58,7 @@ var UAKCore = (function () {
     }
     if (proxy) {
       url = proxyUrl(proxy, url);
-      headers = proxyHeaders(headers);
+      headers = copyOwn({}, headers, PROXY_HEADER_PREFIX);
     }
     return {
       url: url,
@@ -207,37 +211,44 @@ var UAKCore = (function () {
     return d === 0 ? 2 : d === 1 ? 1 : -1;
   }
 
-  /** Points of a Title against the Card, best " / " variant of its name. */
-  function scoreTitle(title, card) {
-    var names = cardNames(card).map(norm);
-    var variants = String(title.title || '').split(' / ');
+  /** Best nameScore among name variants against the normalized Card names. */
+  function bestName(variants, names) {
     var best = 0;
     for (var i = 0; i < variants.length; i++) best = Math.max(best, nameScore(norm(variants[i]), names));
-    return best + yearScore(title.year, cardYear(card));
+    return best;
+  }
+
+  function titleVariants(title) {
+    return String(title.title || '').split(' / ');
+  }
+
+  /** Points of a Title against the Card, best " / " variant of its name. */
+  function scoreTitle(title, card) {
+    return bestName(titleVariants(title), cardNames(card).map(norm)) + yearScore(title.year, cardYear(card));
   }
 
   var MENU_MAX = 20;
 
-  /** Film ranking → { titles: top 20 by score, auto: Title when ≥ 5 points and ahead of the second, else null }. */
+  /** Auto-select rule (§4.3): the top of [{ t, s }] sorted by s desc when ≥ 5 points and strictly ahead of the second. */
+  function autoPick(ranked) {
+    var top = ranked[0];
+    return top && top.s >= 5 && (!ranked[1] || ranked[1].s < top.s) ? top.t : null;
+  }
+
+  /** Film ranking → { titles: top 20 by score, auto: autoPick or null }. */
   function matchFilms(items, card) {
     var scored = items.map(function (t, i) { return { t: t, s: scoreTitle(t, card), i: i }; });
     scored.sort(function (a, b) { return b.s - a.s || a.i - b.i; });
-    var top = scored[0];
-    var auto = top && top.s >= 5 && (!scored[1] || scored[1].s < top.s) ? top.t : null;
-    return { titles: scored.slice(0, MENU_MAX).map(function (x) { return x.t; }), auto: auto };
+    return { titles: scored.slice(0, MENU_MAX).map(function (x) { return x.t; }), auto: autoPick(scored) };
   }
 
   function sameName(title, names) {
-    var variants = String(title.title || '').split(' / ');
-    for (var i = 0; i < variants.length; i++) {
-      if (nameScore(norm(variants[i]), names) === 3) return true;
-    }
-    return false;
+    return bestName(titleVariants(title), names) === 3;
   }
 
   /**
-   * Serial Titles → { titles: Seasons by number labelled "Сезон N (рік)", auto: the only Season or null, level: 'Сезон' };
-   * no Season left → all results ranked as for a film, level 'Тайтл'.
+   * Serial Titles → { titles: Seasons by number labelled "Сезон N (рік)", auto: the only Season or null, level: Сезон };
+   * no Season left → all results ranked as for a film, level Тайтл.
    */
   function groupSeasons(items, card) {
     var names = cardNames(card).map(norm);
@@ -245,21 +256,18 @@ var UAKCore = (function () {
     var seasons = [];
     for (var i = 0; i < items.length; i++) {
       if (!sameName(items[i], names) || (items[i].year && items[i].year < minYear)) continue;
-      var t = {};
-      for (var k in items[i]) {
-        if (items[i].hasOwnProperty(k)) t[k] = items[i][k];
-      }
+      var t = copyOwn({}, items[i]);
       t.season = t.season || 1;
-      t.label = 'Сезон ' + t.season + (t.year ? ' (' + t.year + ')' : '');
+      t.label = LEVEL.season + ' ' + t.season + (t.year ? ' (' + t.year + ')' : '');
       seasons.push({ t: t, i: i });
     }
     if (!seasons.length) {
       var m = matchFilms(items, card);
-      return { titles: m.titles, auto: null, level: 'Тайтл' };
+      return { titles: m.titles, auto: null, level: LEVEL.title };
     }
     seasons.sort(function (a, b) { return a.t.season - b.t.season || a.i - b.i; });
     var titles = seasons.map(function (x) { return x.t; });
-    return { titles: titles, auto: titles.length === 1 ? titles[0] : null, level: 'Сезон' };
+    return { titles: titles, auto: titles.length === 1 ? titles[0] : null, level: LEVEL.season };
   }
 
   function titleLabel(t) {
@@ -436,7 +444,7 @@ var UAKCore = (function () {
     var out = {};
     var keys = [];
     for (var k in choices) {
-      if (Object.prototype.hasOwnProperty.call(choices, k) && k !== key) {
+      if (own(choices, k) && k !== key) {
         out[k] = choices[k];
         keys.push(k);
       }
@@ -656,15 +664,8 @@ var UAKCore = (function () {
     };
   }
 
-  function anihubNameScore(a, names) {
-    var best = 0;
-    var variants = [a.title_original, a.title_english, a.title_ukrainian];
-    for (var i = 0; i < variants.length; i++) best = Math.max(best, nameScore(norm(variants[i]), names));
-    return best;
-  }
-
   /**
-   * /anime body → { titles by year and id, auto, level: 'Тайтл' }; a film Card sees only movie entries when there are any.
+   * /anime body → { titles by year and id, auto, level: Тайтл }; a film Card sees only movie entries when there are any.
    * byName: fuzzy search results, so only entries matching the Card names stay and movies are ranked (§4.3).
    */
   function anihubTitles(body, card, byName) {
@@ -676,7 +677,7 @@ var UAKCore = (function () {
     var items = JSON.parse(body).items || [];
     for (var i = 0; i < items.length; i++) {
       var a = items[i];
-      var s = byName ? anihubNameScore(a, names) : 0;
+      var s = byName ? bestName([a.title_original, a.title_english, a.title_ukrainian], names) : 0;
       if (byName && (!s || (a.year && a.year < minYear))) continue;
       all.push({ t: anihubTitle(a, kind), s: s + yearScore(a.year, cardY) });
     }
@@ -684,11 +685,8 @@ var UAKCore = (function () {
     var movies = kind === 'movie' ? all.filter(function (x) { return x.t.type === 'movie'; }) : [];
     var list = movies.length ? movies : all;
     var auto = list.length === 1 ? list[0].t : null;
-    if (!auto && byName && movies.length) {
-      var ranked = movies.slice().sort(function (x, y) { return y.s - x.s; });
-      if (ranked[0].s >= 5 && ranked[1].s < ranked[0].s) auto = ranked[0].t;
-    }
-    return { titles: list.map(function (x) { return x.t; }), auto: auto, level: 'Тайтл' };
+    if (!auto && byName && movies.length) auto = autoPick(movies.slice().sort(function (x, y) { return y.s - x.s; }));
+    return { titles: list.map(function (x) { return x.t; }), auto: auto, level: LEVEL.title };
   }
 
   // Players read from episode-sources, in menu order; moonanime never (ADR 0003).
@@ -783,6 +781,7 @@ var UAKCore = (function () {
     DEFAULT_HOST: DEFAULT_HOST,
     REQUEST_TIMEOUT: REQUEST_TIMEOUT,
     KEYS: KEYS,
+    LEVEL: LEVEL,
     ERR_TOO_LARGE: ERR_TOO_LARGE,
     buildRequest: buildRequest,
     classifyError: classifyError,
@@ -862,6 +861,14 @@ if (typeof module !== 'undefined' && module.exports) module.exports = UAKCore;
       Lampa.Noty.show('UAKino: ' + text);
     }
 
+    /** err callback that tags the error with its site for errorText. */
+    function siteErr(site, err) {
+      return function (e) {
+        e.site = site;
+        err(e);
+      };
+    }
+
     /** A step or status: console like log(), plus a Noty under uak_debug (single requests stay console-only). */
     function logStep() {
       log.apply(null, arguments);
@@ -870,9 +877,13 @@ if (typeof module !== 'undefined' && module.exports) module.exports = UAKCore;
 
     // --- net ---
 
-    // Not registered via addParam, so Storage.field would return 'undefined'.
+    // For keys not registered via addParam, where Storage.field would return 'undefined'.
+    function stored(key) {
+      return Lampa.Storage.get(key, '');
+    }
+
     function devProxy() {
-      return String(Lampa.Storage.get(KEYS.devProxy, '') || '');
+      return String(stored(KEYS.devProxy) || '');
     }
 
     function hasNative() {
@@ -1028,11 +1039,11 @@ if (typeof module !== 'undefined' && module.exports) module.exports = UAKCore;
         /** After an error with no level yet, the switch alone stays reachable (§4.9). */
         reshow: function (failed) {
           if (stack.length) show(stack[stack.length - 1]);
-          else if (failed && other) menu.push({ name: 'Тайтл', items: [], select: function () {} });
+          else if (failed && other) menu.push({ name: core.LEVEL.title, items: [], select: function () {} });
           else Lampa.Controller.toggle(back);
         },
-        empty: function () { return !stack.length; },
-        other: other
+        /** True when the next pushed level is the first visible one and carries the Source switch. */
+        switchNext: function () { return !!other && !stack.length; }
       };
       return menu;
     }
@@ -1057,17 +1068,11 @@ if (typeof module !== 'undefined' && module.exports) module.exports = UAKCore;
           if (!r) return err({ code: 'nofile' });
           if (r.encoded) return err({ code: 'encoded' });
           ok(r);
-        }, function (e) {
-          e.site = 'ashdi';
-          err(e);
-        });
+        }, siteErr('ashdi', err));
       },
       // The playback token is bound to the User-Agent, so both requests rely on the same client default.
       fenix: function (url, referer, ok, err) {
-        function fenixErr(e) {
-          e.site = 'fenix';
-          err(e);
-        }
+        var fenixErr = siteErr('fenix', err);
         srcRequest(url, {}, function (html) {
           var p = core.parseFenixPage(html);
           if (!p) return err({ code: 'nofile' });
@@ -1089,14 +1094,17 @@ if (typeof module !== 'undefined' && module.exports) module.exports = UAKCore;
       for (var i = 0; i < urls.length; i++) log('skipped: player not supported', urls[i]);
     }
 
-    function makeUakino() {
-      function uakErr(err) {
-        return function (e) {
-          e.site = 'uakino';
-          err(e);
-        };
-      }
+    /** Gives each Episode resolve() through its Voice's Player, with the Source referer. */
+    function playable(voices, referer) {
+      voices.forEach(function (v) {
+        v.episodes = v.episodes.map(function (ep) {
+          return { n: ep.n, title: ep.title, resolve: function (ok, err) { players[v.player](ep.file, referer, ok, err); } };
+        });
+      });
+      return voices;
+    }
 
+    function makeUakino() {
       function searchPage(q, kind, ok, err) {
         var host = uakHost();
         var post = 'do=search&subaction=search&story=' + encodeURIComponent(q.story) +
@@ -1105,7 +1113,7 @@ if (typeof module !== 'undefined' && module.exports) module.exports = UAKCore;
           var r = core.parseSearch(html, kind);
           for (var i = 0; i < r.items.length; i++) r.items[i].url = core.rewriteHost(r.items[i].url, host);
           ok(r);
-        }, uakErr(err));
+        }, siteErr('uakino', err));
       }
 
       // Sequential: uk name → original → page 2 of full pages; a film stops at the first auto-select.
@@ -1140,24 +1148,13 @@ if (typeof module !== 'undefined' && module.exports) module.exports = UAKCore;
         step();
       }
 
-      function episode(ep, referer) {
-        return {
-          n: ep.n,
-          title: ep.title,
-          resolve: function (ok, err) { players.ashdi(ep.file, referer, ok, err); }
-        };
-      }
-
       // playlists.php → on failure the Title page: player on it → xfield from data-xfname → ashdi iframe (§4.4).
       function open(title, ok, err) {
         var host = uakHost();
         var page = core.rewriteHost(title.url, host);
 
         function done(voices) {
-          for (var i = 0; i < voices.length; i++) {
-            voices[i].episodes = voices[i].episodes.map(function (ep) { return episode(ep, host + '/'); });
-          }
-          ok(voices);
+          ok(playable(voices, host + '/'));
         }
 
         function noPlaylist() {
@@ -1203,13 +1200,6 @@ if (typeof module !== 'undefined' && module.exports) module.exports = UAKCore;
     }
 
     function makeAnihub() {
-      function aniErr(err) {
-        return function (e) {
-          e.site = 'anihub';
-          err(e);
-        };
-      }
-
       // IMDb first, then the original and the Ukrainian name; the first query with Titles wins (≤ 3 requests).
       function search(card, ok, err) {
         var names = core.cardNames(card);
@@ -1222,23 +1212,15 @@ if (typeof module !== 'undefined' && module.exports) module.exports = UAKCore;
         }
         var next = 0;
         function step() {
-          if (next >= queries.length) return ok([], null, 'Тайтл');
+          if (next >= queries.length) return ok([], null, core.LEVEL.title);
           var q = queries[next++];
           srcRequest(core.ANIHUB_API + '/anime?' + q.q + '&page_size=20', {}, function (body) {
             var r = core.anihubTitles(body, card, q.byName);
             if (r.titles.length) return ok(r.titles, r.auto, r.level);
             step();
-          }, aniErr(err));
+          }, siteErr('anihub', err));
         }
         step();
-      }
-
-      function episode(ep, player) {
-        return {
-          n: ep.n,
-          title: ep.title,
-          resolve: function (ok, err) { players[player](ep.file, core.ANIHUB_SITE + '/', ok, err); }
-        };
       }
 
       function open(title, ok, err) {
@@ -1248,14 +1230,11 @@ if (typeof module !== 'undefined' && module.exports) module.exports = UAKCore;
           logOthers(r.skipped);
           if (title.season === null) title.season = r.season;
           if (!r.voices.length) return err({ code: 'nofile' });
-          r.voices.forEach(function (v) {
-            v.episodes = v.episodes.map(function (ep) { return episode(ep, v.player); });
-          });
-          ok(r.voices);
+          ok(playable(r.voices, core.ANIHUB_SITE + '/'));
         }, function (e) {
           // 404 here means the key or the endpoint changed (ADR 0001), not a missing Title.
           if (e.status === 404) e.code = 'anihubkey';
-          aniErr(err)(e);
+          siteErr('anihub', err)(e);
         });
       }
 
@@ -1272,9 +1251,8 @@ if (typeof module !== 'undefined' && module.exports) module.exports = UAKCore;
 
     // --- saved Card choice (§4.7) ---
 
-    // Not registered via addParam, so Storage.field would return 'undefined'.
     function choices() {
-      return core.readChoices(Lampa.Storage.get(KEYS.choices, ''));
+      return core.readChoices(stored(KEYS.choices));
     }
 
     function savedChoice(card) {
@@ -1295,8 +1273,7 @@ if (typeof module !== 'undefined' && module.exports) module.exports = UAKCore;
 
     // The Програвач plays a playlist item as is, so each item carries its own title, card and timeline.
     function playItem(ctx, ep) {
-      var card = ctx.card;
-      return { title: (card.title || card.name || '') + ' — ' + ep.title, card: card, timeline: timeline(ctx, ep) };
+      return { title: core.cardNames(ctx.card)[0] + ' — ' + ep.title, card: ctx.card, timeline: timeline(ctx, ep) };
     }
 
     function setStream(item, r) {
@@ -1341,7 +1318,7 @@ if (typeof module !== 'undefined' && module.exports) module.exports = UAKCore;
     function chooseVoice(ctx, voice) {
       if (voice.episodes.length === 1) return playEpisode(ctx, voice, voice.episodes[0]);
       ctx.menu.push({
-        name: 'Серія',
+        name: core.LEVEL.episode,
         items: voice.episodes.map(function (ep) {
           return { title: core.escapeHtml(ep.title), ep: ep, timeline: timeline(ctx, ep) };
         }),
@@ -1354,11 +1331,11 @@ if (typeof module !== 'undefined' && module.exports) module.exports = UAKCore;
         ctx.title = title;
         voices = core.orderVoices(voices);
         // As the first visible level a lone Voice still shows: it carries the Source switch (A2).
-        if (voices.length === 1 && !(ctx.menu.other && ctx.menu.empty())) return chooseVoice(ctx, voices[0]);
+        if (voices.length === 1 && !ctx.menu.switchNext()) return chooseVoice(ctx, voices[0]);
         // Highlight only: Select focuses the first .selected item, the user still picks.
         var last = core.pickVoice(voices, savedChoice(ctx.card));
         ctx.menu.push({
-          name: 'Озвучка',
+          name: core.LEVEL.voice,
           items: voices.map(function (v, i) {
             return { title: core.escapeHtml(core.voiceLabel(v)), voice: v, selected: i === last };
           }),
@@ -1375,7 +1352,7 @@ if (typeof module !== 'undefined' && module.exports) module.exports = UAKCore;
         run: function () { openSource(card, [ids[1], ids[0]], back); }
       };
       var ctx = { card: card, source: source, menu: makeMenu(back, source.name, other) };
-      logStep('open', source.id, card.id, card.title || card.name, netMode());
+      logStep('open', source.id, card.id, core.cardNames(card)[0], netMode());
       runTask(ctx.menu, function (ok, err) { source.search(card, ok, err); }, function (titles, auto, level) {
         if (!titles.length) {
           noty(core.errorText({ code: 'notfound' }));
@@ -1383,7 +1360,7 @@ if (typeof module !== 'undefined' && module.exports) module.exports = UAKCore;
         }
         if (auto) return openTitle(ctx, auto);
         ctx.menu.push({
-          name: level || 'Тайтл',
+          name: level || core.LEVEL.title,
           items: titles.map(function (t) { return { title: core.escapeHtml(t.label || core.titleLabel(t)), item: t }; }),
           select: function (it) { openTitle(ctx, it.item); }
         });
