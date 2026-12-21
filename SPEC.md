@@ -672,11 +672,11 @@ SPEC.md  GLOSSARY.md  docs/adr/
 - заголовки `X-Uak-H-<Name>` перетворює на `<Name>`; інші заголовки браузера (його `Origin`, `Referer`, `User-Agent`) не пересилає;
 - виконує запит і повертає тіло зі статусом, додаючи `Access-Control-Allow-Origin: *`;
 - поводиться як native: іде за редиректами, `User-Agent` за замовчуванням `Mozilla/5.0`, `Content-Length` > 2 МіБ → тіло `[Response too large, skipped]`, мережева помилка → розірване з'єднання (у браузері `status 0`);
-- також роздає `dist/rkino.js` (перечитує на кожен запит).
+- також роздає `dist/rkino.js` (перечитує на кожен запит). Перед збіркою додає рядок, що записує в `uak_dev_proxy` адресу самого проксі (з `Host` запиту), тож у веб-Lampa досить додати розширення. У `dist` цього рядка немає.
 
 Запити вгору йдуть через глобальний `fetch` Node, а не `node:https`: на пошук uakino через `node:https` Cloudflare відповідав 403 (`cf-mitigated: challenge`), тоді як `fetch` і curl з тими самими заголовками отримують 200 (перевірено 21.12.2026). `fetch` сам розпаковує gzip (тому `Content-Encoding` браузеру не передається) і, якщо плагін не надіслав `Accept-Language`, додає `Accept-Language: *`. Через це dev-проксі пропускає сторінки Тайтлів і без заголовка плагіна, а native — ні (§4.4): тест на `Accept-Language` — юніт-тест плагіна, не dev.
 
-Запуск: `npm run dev` (або `node tools/dev-proxy.js [port]`). У пісочниці Claude Code Node без проксі пісочниці не резолвить зовнішні хости (`ENOTFOUND`), тож запуск — `env NODE_USE_ENV_PROXY=1 node tools/dev-proxy.js`. У веб-Lampa в консолі виконати `Lampa.Storage.set('uak_dev_proxy', 'http://127.0.0.1:8787/')` → розширення `http://127.0.0.1:8787/rkino.js`. На TV проксі не використовується.
+Запуск: `npm run dev` (або `node tools/dev-proxy.js [port]`). У пісочниці Claude Code Node без проксі пісочниці не резолвить зовнішні хости (`ENOTFOUND`), тож запуск — `env NODE_USE_ENV_PROXY=1 node tools/dev-proxy.js`. У веб-Lampa: Налаштування → Розширення → додати `http://127.0.0.1:8787/rkino.js` і перезавантажити сторінку; `uak_dev_proxy` ставить сам проксі. Зовнішнього Програвача у веб-Lampa немає, тож Автоперехід (§4.8) там не перевірити: лише вбудований Програвач. На TV проксі не використовується.
 
 ### 8.3. Тести на фікстурах
 Обов'язкові юніт-тести `core.js`:

@@ -146,7 +146,19 @@ test('serves the built plugin at /rkino.js', async function (t) {
   assert.equal(res.status, 200);
   assert.match(res.headers.get('content-type'), /javascript/);
   assert.equal(res.headers.get('access-control-allow-origin'), '*');
-  assert.equal(await res.text(), '/* plugin */');
+  var body = await res.text();
+  assert.ok(body.endsWith('/* plugin */'), 'the build follows the dev prelude');
+  assert.ok(body.indexOf("Lampa.Storage.set('uak_dev_proxy', '" + s.base + "/')") !== -1, 'the prelude points uak_dev_proxy at this proxy');
+});
+
+test('the dev prelude sets uak_dev_proxy in Lampa and is harmless without Lampa', async function (t) {
+  var s = await setup(t);
+  var body = await (await fetch(s.base + '/rkino.js')).text();
+  var prelude = body.slice(0, body.length - '/* plugin */'.length);
+  var set = {};
+  new Function('window', 'Lampa', prelude)({}, { Storage: { set: function (k, v) { set[k] = v; } } });
+  assert.deepEqual(set, { uak_dev_proxy: s.base + '/' });
+  new Function('window', 'Lampa', prelude)({}, undefined);
 });
 
 test('missing or non-http url is a 400', async function (t) {
