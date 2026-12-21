@@ -155,6 +155,10 @@
           title: sourceName + ' — ' + level.name,
           items: level.items,
           onSelect: function (item) { level.select(item); },
+          // Core Select has no Timeline support; Timeline.update refreshes the bar by data-hash.
+          onDraw: function ($item, item) {
+            if (item.timeline) $item.append(Lampa.Timeline.render(item.timeline));
+          },
           onBack: function () {
             stack.pop();
             menu.reshow();
@@ -162,7 +166,7 @@
         });
       }
       var menu = {
-        /** level = { name, items: [{ title }], select(item) }; items' titles must be HTML-escaped. */
+        /** level = { name, items: [{ title, selected?, timeline? }], select(item) }; items' titles must be HTML-escaped. */
         push: function (level) {
           stack.push(level);
           show(level);
@@ -278,17 +282,38 @@
         }, uakErr(err));
       }
 
-      return { name: 'UAKino', search: search, open: open };
+      return { id: 'uakino', name: 'UAKino', search: search, open: open };
     }
 
     var SOURCES = { uakino: makeUakino() };
 
+    // --- saved Card choice (§4.7) ---
+
+    // Not registered via addParam, so Storage.field would return 'undefined'.
+    function choices() {
+      return core.readChoices(Lampa.Storage.get(KEYS.choices, ''));
+    }
+
+    function savedChoice(card) {
+      return choices()[core.choiceKey(card)];
+    }
+
+    function saveChoice(ctx, voice) {
+      var value = { source: ctx.source.id, studio: voice.studio, player: voice.player, t: new Date().getTime() };
+      Lampa.Storage.set(KEYS.choices, core.saveChoice(choices(), core.choiceKey(ctx.card), value));
+    }
+
     // --- flow ---
 
-    // The Programme plays a playlist item as is, so each item carries its own title and card.
+    // The Programme reads time to resume and calls handler to save; Lampa's own hash so marks match the core's.
+    function timeline(ctx, ep) {
+      return Lampa.Timeline.view(core.progressHash(core.progressOf(ctx.card, ctx.title, ep), Lampa.Utils.hash));
+    }
+
+    // The Programme plays a playlist item as is, so each item carries its own title, card and timeline.
     function playItem(ctx, ep) {
       var card = ctx.card;
-      return { title: (card.title || card.name || '') + ' — ' + ep.title, card: card };
+      return { title: (card.title || card.name || '') + ' — ' + ep.title, card: card, timeline: timeline(ctx, ep) };
     }
 
     function setStream(item, r) {
@@ -323,6 +348,7 @@
         }) : null;
         if (list) data.playlist = list;
         log('play', r.url);
+        saveChoice(ctx, voice);
         Lampa.Player.play(data);
         if (list) Lampa.Player.playlist(list);
       });
@@ -333,7 +359,9 @@
       if (voice.episodes.length === 1) return playEpisode(ctx, voice, voice.episodes[0]);
       ctx.menu.push({
         name: 'Серія',
-        items: voice.episodes.map(function (ep) { return { title: core.escapeHtml(ep.title), ep: ep }; }),
+        items: voice.episodes.map(function (ep) {
+          return { title: core.escapeHtml(ep.title), ep: ep, timeline: timeline(ctx, ep) };
+        }),
         select: function (item) { playEpisode(ctx, voice, item.ep); }
       });
     }
@@ -343,9 +371,13 @@
         ctx.title = title;
         voices = core.orderVoices(voices);
         if (voices.length === 1) return chooseVoice(ctx, voices[0]);
+        // Highlight only: Select focuses the first .selected item, the user still picks.
+        var last = core.pickVoice(voices, savedChoice(ctx.card));
         ctx.menu.push({
           name: 'Озвучка',
-          items: voices.map(function (v) { return { title: core.escapeHtml(core.voiceLabel(v)), voice: v }; }),
+          items: voices.map(function (v, i) {
+            return { title: core.escapeHtml(core.voiceLabel(v)), voice: v, selected: i === last };
+          }),
           select: function (item) { chooseVoice(ctx, item.voice); }
         });
       });

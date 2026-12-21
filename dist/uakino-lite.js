@@ -357,6 +357,87 @@ var UAKCore = (function () {
     return v.original ? v.name + ' · оригінал / субтитри' : v.name;
   }
 
+  // --- saved Card choice: uak_choices = { '<movie|tv>_<id>': { source, studio, player, t } } ---
+
+  var CHOICES_MAX = 200;
+
+  // TMDB ids of films and serials overlap.
+  function choiceKey(card) {
+    return (cardKind(card) === 'movie' ? 'movie' : 'tv') + '_' + card.id;
+  }
+
+  /** Storage value (object, JSON string or junk) → choices object. */
+  function readChoices(raw) {
+    if (typeof raw === 'string') {
+      try {
+        raw = JSON.parse(raw);
+      } catch (e) {
+        return {};
+      }
+    }
+    return raw && typeof raw === 'object' && !(raw instanceof Array) ? raw : {};
+  }
+
+  /** New choices with key = value; over CHOICES_MAX the entry with the smallest t goes. Input is not mutated. */
+  function saveChoice(choices, key, value) {
+    var out = {};
+    var keys = [];
+    for (var k in choices) {
+      if (Object.prototype.hasOwnProperty.call(choices, k) && k !== key) {
+        out[k] = choices[k];
+        keys.push(k);
+      }
+    }
+    out[key] = value;
+    keys.sort(function (a, b) { return ((out[a] && out[a].t) || 0) - ((out[b] && out[b].t) || 0); });
+    for (var i = 0; i < keys.length - (CHOICES_MAX - 1); i++) delete out[keys[i]];
+    return out;
+  }
+
+  /** Index of the Voice to highlight: same studio + player, else same studio; -1 if none. Source is not compared. */
+  function pickVoice(voices, choice) {
+    if (!choice || !choice.studio) return -1;
+    var studio = -1;
+    for (var i = 0; i < voices.length; i++) {
+      if (voices[i].studio !== choice.studio) continue;
+      if (voices[i].player === choice.player) return i;
+      if (studio < 0) studio = i;
+    }
+    return studio;
+  }
+
+  // --- progress (§4.8) ---
+
+  /** Port of Lampa Utils.hash: Java String.hashCode, abs, as a string; '' → 0 (Timeline ignores it). */
+  function lampaHash(input) {
+    var s = (input || '') + '';
+    var h = 0;
+    if (!s.length) return h;
+    for (var i = 0; i < s.length; i++) {
+      h = ((h << 5) - h) + s.charCodeAt(i);
+      h = h & h;
+    }
+    return Math.abs(h) + '';
+  }
+
+  /**
+   * Timeline hash as in Lampa core: { season, episode, name } for an Episode, { name } (original title) for a film.
+   * hash defaults to lampaHash; the plugin passes Lampa.Utils.hash.
+   */
+  function progressHash(p, hash) {
+    hash = hash || lampaHash;
+    // Without ':' season 11 episode 2 and season 1 episode 12 collide.
+    return hash(p.season ? [p.season, p.season > 10 ? ':' : '', p.episode, p.name].join('') : p.name);
+  }
+
+  /** progressHash input for an Episode of a Title; Title.progressName (AniHub non-Season Title) replaces the Card name. */
+  function progressOf(card, title, ep) {
+    card = card || {};
+    title = title || {};
+    if (cardKind(card) === 'movie') return { name: card.original_title };
+    return { season: title.season || 1, episode: ep.n, name: title.progressName || card.original_name || card.original_title };
+  }
+
   // --- players (§4.8) ---
 
   /** "[1080p]u1,[720p]u2" → { url: highest, quality: map }; a plain URL → { url }. */
@@ -436,6 +517,13 @@ var UAKCore = (function () {
     parsePlaylist: parsePlaylist,
     orderVoices: orderVoices,
     voiceLabel: voiceLabel,
+    choiceKey: choiceKey,
+    readChoices: readChoices,
+    saveChoice: saveChoice,
+    pickVoice: pickVoice,
+    lampaHash: lampaHash,
+    progressHash: progressHash,
+    progressOf: progressOf,
     quality: quality,
     extractAshdiFile: extractAshdiFile,
     hostOf: hostOf,
@@ -603,6 +691,10 @@ if (typeof module !== 'undefined' && module.exports) module.exports = UAKCore;
           title: sourceName + ' — ' + level.name,
           items: level.items,
           onSelect: function (item) { level.select(item); },
+          // Core Select has no Timeline support; Timeline.update refreshes the bar by data-hash.
+          onDraw: function ($item, item) {
+            if (item.timeline) $item.append(Lampa.Timeline.render(item.timeline));
+          },
           onBack: function () {
             stack.pop();
             menu.reshow();
@@ -610,7 +702,7 @@ if (typeof module !== 'undefined' && module.exports) module.exports = UAKCore;
         });
       }
       var menu = {
-        /** level = { name, items: [{ title }], select(item) }; items' titles must be HTML-escaped. */
+        /** level = { name, items: [{ title, selected?, timeline? }], select(item) }; items' titles must be HTML-escaped. */
         push: function (level) {
           stack.push(level);
           show(level);
@@ -726,17 +818,38 @@ if (typeof module !== 'undefined' && module.exports) module.exports = UAKCore;
         }, uakErr(err));
       }
 
-      return { name: 'UAKino', search: search, open: open };
+      return { id: 'uakino', name: 'UAKino', search: search, open: open };
     }
 
     var SOURCES = { uakino: makeUakino() };
 
+    // --- saved Card choice (§4.7) ---
+
+    // Not registered via addParam, so Storage.field would return 'undefined'.
+    function choices() {
+      return core.readChoices(Lampa.Storage.get(KEYS.choices, ''));
+    }
+
+    function savedChoice(card) {
+      return choices()[core.choiceKey(card)];
+    }
+
+    function saveChoice(ctx, voice) {
+      var value = { source: ctx.source.id, studio: voice.studio, player: voice.player, t: new Date().getTime() };
+      Lampa.Storage.set(KEYS.choices, core.saveChoice(choices(), core.choiceKey(ctx.card), value));
+    }
+
     // --- flow ---
 
-    // The Programme plays a playlist item as is, so each item carries its own title and card.
+    // The Programme reads time to resume and calls handler to save; Lampa's own hash so marks match the core's.
+    function timeline(ctx, ep) {
+      return Lampa.Timeline.view(core.progressHash(core.progressOf(ctx.card, ctx.title, ep), Lampa.Utils.hash));
+    }
+
+    // The Programme plays a playlist item as is, so each item carries its own title, card and timeline.
     function playItem(ctx, ep) {
       var card = ctx.card;
-      return { title: (card.title || card.name || '') + ' — ' + ep.title, card: card };
+      return { title: (card.title || card.name || '') + ' — ' + ep.title, card: card, timeline: timeline(ctx, ep) };
     }
 
     function setStream(item, r) {
@@ -771,6 +884,7 @@ if (typeof module !== 'undefined' && module.exports) module.exports = UAKCore;
         }) : null;
         if (list) data.playlist = list;
         log('play', r.url);
+        saveChoice(ctx, voice);
         Lampa.Player.play(data);
         if (list) Lampa.Player.playlist(list);
       });
@@ -781,7 +895,9 @@ if (typeof module !== 'undefined' && module.exports) module.exports = UAKCore;
       if (voice.episodes.length === 1) return playEpisode(ctx, voice, voice.episodes[0]);
       ctx.menu.push({
         name: 'Серія',
-        items: voice.episodes.map(function (ep) { return { title: core.escapeHtml(ep.title), ep: ep }; }),
+        items: voice.episodes.map(function (ep) {
+          return { title: core.escapeHtml(ep.title), ep: ep, timeline: timeline(ctx, ep) };
+        }),
         select: function (item) { playEpisode(ctx, voice, item.ep); }
       });
     }
@@ -791,9 +907,13 @@ if (typeof module !== 'undefined' && module.exports) module.exports = UAKCore;
         ctx.title = title;
         voices = core.orderVoices(voices);
         if (voices.length === 1) return chooseVoice(ctx, voices[0]);
+        // Highlight only: Select focuses the first .selected item, the user still picks.
+        var last = core.pickVoice(voices, savedChoice(ctx.card));
         ctx.menu.push({
           name: 'Озвучка',
-          items: voices.map(function (v) { return { title: core.escapeHtml(core.voiceLabel(v)), voice: v }; }),
+          items: voices.map(function (v, i) {
+            return { title: core.escapeHtml(core.voiceLabel(v)), voice: v, selected: i === last };
+          }),
           select: function (item) { chooseVoice(ctx, item.voice); }
         });
       });

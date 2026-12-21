@@ -15,6 +15,18 @@ function subscribe() {
   };
 }
 
+// Lampa Utils.hash (src/utils/utils.js).
+function lampaHash(input) {
+  var s = (input || '') + '';
+  var h = 0;
+  if (!s.length) return h;
+  for (var i = 0; i < s.length; i++) {
+    h = ((h << 5) - h) + s.charCodeAt(i);
+    h = h & h;
+  }
+  return Math.abs(h) + '';
+}
+
 function makeEnv(opts) {
   opts = opts || {};
   var dom = new JSDOM('<!doctype html><html><body></body></html>');
@@ -72,6 +84,17 @@ function makeEnv(opts) {
       play: function (d) { calls.play.push(d); },
       playlist: function (p) { calls.playlist.push(p); }
     },
+    // opts.views = { <hash>: { percent, time, duration } } stands in for Storage 'file_view'.
+    Timeline: {
+      view: function (hash) {
+        var v = (opts.views || {})[hash] || {};
+        return { hash: hash, percent: v.percent || 0, time: v.time || 0, duration: v.duration || 0, handler: function () {} };
+      },
+      render: function (view) {
+        return $('<div class="time-line" data-hash="' + view.hash + '"><div style="width:' + view.percent + '%"></div></div>');
+      }
+    },
+    Utils: { hash: lampaHash },
     Reguest: Reguest
   };
 
@@ -117,3 +140,4 @@ function makeEnv(opts) {
 }
 
 module.exports = makeEnv;
+module.exports.hash = lampaHash;
