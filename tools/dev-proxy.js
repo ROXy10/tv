@@ -5,6 +5,7 @@
  *   GET|POST /?url=<enc>  -> forwards to <url>; X-Uak-H-<Name> request headers become <Name>
  *   OPTIONS               -> CORS preflight (X-Uak-H-* makes every request non-simple)
  *   GET /rkino.js         -> dist/rkino.js, re-read on each request, after a prelude that sets uak_dev_proxy
+ *   GET /lampa/...        -> web Lampa from lampa.mx, so the page itself is on 127.0.0.1
  * Mimics the Android native client: follows redirects, default User-Agent "Mozilla/5.0",
  * Content-Length > 2 MiB -> "[Response too large, skipped]", network failure -> dropped connection (status 0).
  * Upstream goes through global fetch, which also adds "Accept-Language: *" when the plugin sends none.
@@ -21,6 +22,8 @@ const MAX_BODY = 2 * 1024 * 1024;
 const TOO_LARGE = '[Response too large, skipped]';
 const TIMEOUT_MS = 30000;
 const DEFAULT_DIST = path.join(__dirname, '..', 'dist', 'rkino.js');
+// http: the TLS handshake with lampa.mx failed from Node and curl here (21.12.2026).
+const DEFAULT_LAMPA = 'http://lampa.mx';
 // No content-encoding: fetch hands over the decoded body.
 const PASS_HEADERS = ['content-type'];
 
@@ -55,6 +58,7 @@ function forward(target, method, headers, body) {
 
 function createServer(opts = {}) {
   const dist = opts.dist || DEFAULT_DIST;
+  const lampa = opts.lampa || DEFAULT_LAMPA;
   const log = opts.log || console.log;
 
   return http.createServer((req, res) => {
@@ -82,6 +86,27 @@ function createServer(opts = {}) {
         }
         res.writeHead(200, cors({ 'Content-Type': 'application/javascript; charset=utf-8', 'Cache-Control': 'no-store' }));
         res.end(devPrelude(`http://${req.headers.host || `${HOST}:${PORT}`}/`) + data);
+      });
+      return;
+    }
+
+    // Chrome blocks public pages (lampa.mx) from 127.0.0.1, so web Lampa is served from here too.
+    if (req.method === 'GET' && url.pathname === '/lampa') {
+      res.writeHead(302, { Location: '/lampa/' });
+      res.end();
+      return;
+    }
+    if (req.method === 'GET' && url.pathname.startsWith('/lampa/')) {
+      const target = lampa + url.pathname.slice('/lampa'.length) + url.search;
+      forward(target, 'GET', { 'user-agent': req.headers['user-agent'] || 'Mozilla/5.0' }).then(async (up) => {
+        const data = Buffer.from(await up.arrayBuffer());
+        const headers = {};
+        for (const name of PASS_HEADERS) if (up.headers.get(name)) headers[name] = up.headers.get(name);
+        res.writeHead(up.status, headers);
+        res.end(data);
+      }).catch((err) => {
+        log(`lampa ${target} failed: ${err.message}`);
+        res.destroy();
       });
       return;
     }
@@ -134,7 +159,7 @@ if (require.main === module) {
   createServer().listen(port, HOST, () => {
     console.log(`RKino dev proxy on http://${HOST}:${port}/`);
     console.log(`plugin: http://${HOST}:${port}/rkino.js`);
-    console.log('uak_dev_proxy is set by the plugin itself when loaded from this proxy');
+    console.log(`web Lampa: http://${HOST}:${port}/lampa/ (add the plugin URL above in its Extensions)`);
   });
 }
 

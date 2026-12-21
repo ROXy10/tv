@@ -43,7 +43,7 @@ async function setup(t) {
   fs.writeFileSync(dist, '/* plugin */');
   var up = upstream();
   var upBase = await listen(up.server);
-  var proxy = devProxy.createServer({ dist: dist, log: function () {} });
+  var proxy = devProxy.createServer({ dist: dist, lampa: upBase + '/web', log: function () {} });
   var base = await listen(proxy);
   t.after(function () { up.server.close(); proxy.close(); proxy.closeAllConnections(); up.server.closeAllConnections(); });
   return { base: base, upBase: upBase, seen: up.seen };
@@ -160,6 +160,22 @@ test('the dev prelude sets uak_dev_proxy in Lampa and is harmless without Lampa'
   new Function('window', 'Lampa', prelude)({}, { Storage: { set: function (k, v) { set[k] = v; } } });
   assert.deepEqual(set, { uak_dev_proxy: s.base + '/' });
   new Function('window', 'Lampa', prelude)({}, undefined);
+});
+
+test('/lampa/ mirrors web Lampa, so page and plugin share the 127.0.0.1 origin', async function (t) {
+  var s = await setup(t);
+  var res = await fetch(s.base + '/lampa/app.min.js?v=1');
+  assert.equal(res.status, 200);
+  assert.equal(s.seen[0].url, '/web/app.min.js?v=1');
+  assert.deepEqual(await res.json(), { ok: true });
+  assert.match(res.headers.get('content-type'), /json/);
+});
+
+test('/lampa without the slash redirects so relative assets resolve under /lampa/', async function (t) {
+  var s = await setup(t);
+  var res = await fetch(s.base + '/lampa', { redirect: 'manual' });
+  assert.equal(res.status, 302);
+  assert.equal(res.headers.get('location'), '/lampa/');
 });
 
 test('missing or non-http url is a 400', async function (t) {
