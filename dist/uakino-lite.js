@@ -1273,7 +1273,14 @@ if (typeof module !== 'undefined' && module.exports) module.exports = UAKCore;
 
     // The Програвач plays a playlist item as is, so each item carries its own title, card and timeline.
     function playItem(ctx, ep) {
-      return { title: core.cardNames(ctx.card)[0] + ' — ' + ep.title, card: ctx.card, timeline: timeline(ctx, ep) };
+      var item = { title: core.cardNames(ctx.card)[0] + ' — ' + ep.title, card: ctx.card, timeline: timeline(ctx, ep) };
+      // Lampa's Playlist falls back to season/episode when the url no longer matches (a quality switch).
+      var p = core.progressOf(ctx.card, ctx.title, ep);
+      if (p.season) {
+        item.season = p.season;
+        item.episode = p.episode;
+      }
+      return item;
     }
 
     function setStream(item, r) {
@@ -1288,19 +1295,25 @@ if (typeof module !== 'undefined' && module.exports) module.exports = UAKCore;
           setStream(item, r);
           call();
         }, function (e) {
-          logStep('lazy resolve failed', ep.title, e && (e.code || e.status));
+          log('lazy resolve failed', ep.title, e && (e.code || e.status));
+          noty(core.errorText(e));
           item.url = '';
           call();
         });
       };
     }
 
+    // Lampa core's own test for its external Програвач (player.js, f553640).
+    function externalPlayer() {
+      return Lampa.Platform.is('android') && Lampa.Storage.field('player') === 'android';
+    }
+
     function playEpisode(ctx, voice, ep) {
       runTask(ctx.menu, function (ok, err) { ep.resolve(ok, err); }, function (r) {
         var data = playItem(ctx, ep);
         setStream(data, r);
-        // The external Програвач sees only data.playlist (string urls), the built-in one also Player.playlist.
-        var list = voice.episodes.length > 1 ? voice.episodes.map(function (e) {
+        // The external Програвач drops lazy items, so it gets none rather than a stale list.
+        var list = voice.episodes.length > 1 && !externalPlayer() ? voice.episodes.map(function (e) {
           var item = playItem(ctx, e);
           if (e === ep) setStream(item, r);
           else item.url = lazyUrl(item, e);
