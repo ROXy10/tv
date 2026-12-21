@@ -53,10 +53,12 @@ function shown(h) {
   });
 }
 
-// Remote: up from the grid onto the tabs, along to tab i, OK.
+// Remote: onto the tabs (up from the grid, down from the buttons), along to tab i, OK.
 function openTab(h, i) {
-  if (!h.$(h.focused()).hasClass('uak-tab')) h.key('up');
-  var at = tabs(h).index(h.focused());
+  var at = h.$(h.focused());
+  if (at.hasClass('uak-series__btn')) h.key('down');
+  else if (!at.hasClass('uak-tab')) h.key('up');
+  at = tabs(h).index(h.focused());
   for (; at < i; at++) h.key('right');
   for (; at > i; at--) h.key('left');
   h.key('enter');
@@ -110,7 +112,7 @@ test('remote: the grid has the focus first; up → the active tab, along the tab
   assert.equal(h.focused(), cards(h)[5], 'down moves a row of the grid');
 });
 
-test('remote: past the tabs up → Lampa\'s head, left → menu; the tab row scrolls to the focused tab', function () {
+test('remote: up from the tabs → the buttons, left past the tabs → menu; the tab row scrolls to the focused tab', function () {
   var h = boot();
   openWalkingDead(h);
   h.key('up');
@@ -119,7 +121,7 @@ test('remote: past the tabs up → Lampa\'s head, left → menu; the tab row scr
   h.Lampa.Controller.toggle('content');
   assert.equal(h.focused(), tabs(h)[0], 'back from the menu onto the tabs');
   h.key('up');
-  assert.equal(h.calls.toggle[h.calls.toggle.length - 1], 'head');
+  assert.equal(h.focused(), h.screen().find('.uak-series__btn--voice')[0]);
   assert.match(h.$('#uak-style').text(), /\.uak-series__tabs\{[^}]*overflow-x:auto/);
 });
 
@@ -242,6 +244,21 @@ test('the Voice on a tab change: the one shown, else the saved choice, else the 
   assert.equal(voiceOf(h), 'Сезон 6 • Кіно', 'neither: the first Ukrainian Voice');
   openTab(h, 1);
   assert.equal(voiceOf(h), 'Сезон 3 • Кіно', 'a remembered tab follows the same rule');
+});
+
+test('a Voice picked with «Озвучка: …» is the one kept on the next tab; the Voice list follows the tab', function () {
+  var h = boot();
+  openWalkingDead(h, { ok: playlist(['DniproFilm (1-2)', 'Кіно (1-2)'], 2, 1000) });
+  h.screen().find('.uak-series__btn--voice').trigger('hover:enter');
+  h.lastSelect().onSelect(h.lastSelect().items[1]);
+  assert.equal(voiceOf(h), 'Сезон 1 • Кіно');
+  h.respond({ ok: playlist(['DniproFilm (1-2)', 'Amanogawa (1-2)', 'Кіно (1-2)'], 2, 3000) });
+  openTab(h, 1);
+  assert.equal(voiceOf(h), 'Сезон 3 • Кіно');
+  assert.equal(h.screen().find('.uak-series__btn--voice').text(), 'Озвучка: Кіно');
+  h.screen().find('.uak-series__btn--voice').trigger('hover:enter');
+  assert.deepEqual(h.lastSelect().items.map(function (i) { return i.title; }),
+    ['DniproFilm (1-2)', 'Amanogawa (1-2)', 'Кіно (1-2)']);
 });
 
 function sources(groups) {

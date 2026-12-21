@@ -331,19 +331,25 @@ test('T8: Back from the Series screen → Card screen in one step, the screen is
   assert.equal(h.calls.toggle[h.calls.toggle.length - 1], 'full_start');
 });
 
-test('arrows past the grid edge go to Lampa\'s menu (left) and, past the tabs, head (up)', function () {
+test('arrows: left past the grid → Lampa\'s menu; up → the tabs, the buttons, then head; down moves a row', function () {
   var h = boot();
   searchWalkingDead(h);
   h.key('left');
   assert.equal(h.calls.toggle[h.calls.toggle.length - 1], 'menu');
   h.Lampa.Controller.toggle('content');
+  h.key('down');
+  assert.equal(h.focused(), cards(h)[4], 'down moves a row of the grid');
+  h.key('up');
   h.key('up');
   assert.ok(h.$(h.focused()).hasClass('uak-tab'), 'up from the grid lands on the tabs');
   h.key('up');
+  assert.equal(h.focused(), h.screen().find('.uak-series__btn--voice')[0]);
+  h.key('down');
+  assert.ok(h.$(h.focused()).hasClass('uak-tab'), 'down from the buttons → the tabs');
+  h.key('down');
+  assert.equal(h.focused(), cards(h)[0], 'down from the tabs → the card left');
+  h.key('up');
+  h.key('up');
+  h.key('up');
   assert.equal(h.calls.toggle[h.calls.toggle.length - 1], 'head');
-  h.Lampa.Controller.toggle('content');
-  h.key('down');
-  assert.equal(h.focused(), cards(h)[0], 'down from the tabs → the grid');
-  h.key('down');
-  assert.equal(h.focused(), cards(h)[4], 'down moves a row of the grid');
 });

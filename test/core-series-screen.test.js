@@ -46,6 +46,12 @@ test('tabLabel: an AniHub Title without a year is its type alone; an unknown typ
   assert.equal(core.tabLabel({ source: 'anihub', type: 'music', year: 2020 }), 'music · 2020');
 });
 
+test('voiceName (the «Озвучка: …» button): the uakino range dropped, AniHub names and a missing name kept as is', function () {
+  assert.equal(core.voiceName({ name: 'Кіно (Сезон 12) (1-20)' }), 'Кіно (Сезон 12)');
+  assert.equal(core.voiceName({ name: 'Inari · ashdi' }), 'Inari · ashdi');
+  assert.equal(core.voiceName({}), '');
+});
+
 test('episodeMeta: an AniHub Voice keeps «Студія · Плеєр»; a Title without a number is Season 1', function () {
   assert.equal(core.episodeMeta({ season: 2 }, { name: 'Inari · ashdi' }), 'Сезон 2 • Inari · ashdi');
   assert.equal(core.episodeMeta({ season: null }, { name: 'ashdi' }), 'Сезон 1 • ashdi');
