@@ -131,7 +131,7 @@ test('an error before the screen behaves as before: Noty, no screen, back on the
   assert.equal(h.calls.net.length, 5, 'playlists.php, then the Title page (§4.4)');
   assert.equal(h.activeComponent(), 'full');
   assert.equal(h.calls.activity.length, 0);
-  assert.deepEqual(h.calls.noty.slice(-1), ['UAKino: плейлист не отримано']);
+  assert.deepEqual(h.calls.noty.slice(-1), ['RKino: плейлист не отримано']);
   assert.equal(h.calls.toggle[h.calls.toggle.length - 1], 'full_start');
   loaderBalanced(h);
 });
@@ -284,7 +284,7 @@ test('a failing Episode shows the Noty and stays on the screen with the focus on
   searchWalkingDead(h);
   h.respond({ ok: '<title>Змініть країну перегляду</title>' });
   enter(h, 4);
-  assert.deepEqual(h.calls.noty, ['UAKino: посилання на відео не знайдено']);
+  assert.deepEqual(h.calls.noty, ['RKino: посилання на відео не знайдено']);
   assert.equal(h.calls.play.length, 0);
   assert.equal(h.activeComponent(), 'uak_series');
   // Core Loading.stop toggles the controller saved at start back on.

@@ -52,7 +52,7 @@ test('403 from Cloudflare on the Title page → "плейлист не отри�
   var h = boot();
   openDune(h, [{ ok: NO_DATA }, { err: [{ status: 403, message: 'request error: 403' }] }]);
   assert.equal(h.calls.net.length, 3);
-  assert.deepEqual(h.calls.noty, ['UAKino: плейлист не отримано']);
+  assert.deepEqual(h.calls.noty, ['RKino: плейлист не отримано']);
   assert.deepEqual(h.calls.toggle, ['full_start']);
   loaderBalanced(h);
 });
@@ -61,7 +61,7 @@ test('a Title page with no player, xfield or iframe → "плейлист не �
   var h = boot();
   openDune(h, [{ ok: NO_DATA }, { ok: fixture('title-film.html') }]);
   assert.equal(h.calls.net.length, 3);
-  assert.deepEqual(h.calls.noty, ['UAKino: плейлист не отримано']);
+  assert.deepEqual(h.calls.noty, ['RKino: плейлист не отримано']);
   loaderBalanced(h);
 });
 
@@ -81,7 +81,7 @@ test('the xfield retry failing too → "плейлист не отримано"'
   var page = fixture('title-film.html').replace('data-xfname="playlist"', 'data-xfname="playlist_ua"');
   openDune(h, [{ ok: NO_DATA }, { ok: page }, { ok: NO_DATA }]);
   assert.equal(h.calls.net.length, 4);
-  assert.deepEqual(h.calls.noty, ['UAKino: плейлист не отримано']);
+  assert.deepEqual(h.calls.noty, ['RKino: плейлист не отримано']);
   loaderBalanced(h);
 });
 
@@ -104,7 +104,7 @@ test('§6: a search href off the uak_host host → no Title page request, "пл�
   root.find('.view--uak').trigger('hover:enter');
   assert.match(h.calls.net[1].url, /^https:\/\/uakino\.best\/engine\/ajax\/playlists\.php\?news_id=20673&/);
   assert.equal(h.calls.net.length, 2, 'the foreign Title page is never requested');
-  assert.deepEqual(h.calls.noty, ['UAKino: плейлист не отримано']);
+  assert.deepEqual(h.calls.noty, ['RKino: плейлист не отримано']);
   loaderBalanced(h);
 });
 

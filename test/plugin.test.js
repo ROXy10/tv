@@ -15,11 +15,11 @@ function param(h, name) {
   return h.calls.params.filter(function (p) { return p.param.name === name; })[0];
 }
 
-test('settings component UAKino Lite has uak_host, uak_anihub, uak_debug', function () {
+test('settings component RKino has uak_host, uak_anihub, uak_debug', function () {
   var h = boot();
   assert.equal(h.calls.components.length, 1);
   assert.equal(h.calls.components[0].component, 'uak');
-  assert.equal(h.calls.components[0].name, 'UAKino Lite');
+  assert.equal(h.calls.components[0].name, 'RKino');
 
   var host = param(h, 'uak_host');
   assert.equal(host.component, 'uak');
@@ -41,7 +41,7 @@ test('plugin loaded before app ready initialises on the app ready event', functi
   assert.equal(h.calls.components.length, 1);
 });
 
-test('UAKino button goes right after .view--torrent on complite', function () {
+test('RKino button goes right after .view--torrent on complite', function () {
   var h = boot();
   var root = h.cardRoot();
   h.openCard(root);
@@ -49,11 +49,12 @@ test('UAKino button goes right after .view--torrent on complite', function () {
   assert.equal(btn.length, 1);
   assert.ok(btn.hasClass('full-start__button'));
   assert.ok(btn.hasClass('selector'));
-  assert.equal(btn.text(), 'UAKino');
+  assert.equal(btn.text(), 'RKino');
+  assert.equal(btn.attr('data-subtitle'), 'на базі uakino і AniHub');
   assert.ok(btn.prev().hasClass('view--torrent'));
 });
 
-test('visible UAKino button with the Ukrainian flag goes first in .full-start-new__buttons', function () {
+test('visible RKino button with the Ukrainian flag goes first in .full-start-new__buttons', function () {
   var h = boot();
   var root = h.cardRoot();
   h.showCard(root);
@@ -61,7 +62,7 @@ test('visible UAKino button with the Ukrainian flag goes first in .full-start-ne
   assert.ok(first.hasClass('full-start__button'));
   assert.ok(first.hasClass('selector'));
   assert.ok(!first.hasClass('button--priority'));
-  assert.equal(first.text(), 'UAKino');
+  assert.equal(first.text(), 'RKino');
   var fills = first.find('svg [fill]').map(function () { return this.getAttribute('fill'); }).get();
   assert.deepEqual(fills, ['#0057B7', '#FFD700']);
   assert.equal(root.find('.buttons--container .view--uak').length, 1, 'the Смотреть item stays');
@@ -131,7 +132,7 @@ test('back on the Card screen after the UAFresh priority button: the focus stays
   assert.deepEqual(row(root), ['uak', 'priority', 'Смотреть']);
 });
 
-test('UAKino itself as the Lampa priority button: no flag button, its copy keeps the focus and opens the search', function () {
+test('RKino itself as the Lampa priority button: no flag button, its copy keeps the focus and opens the search', function () {
   var h = boot();
   var root = h.cardRoot();
   var screen = h.showCard(root, null, { priority: '.view--uak' });
@@ -145,7 +146,7 @@ test('UAKino itself as the Lampa priority button: no flag button, its copy keeps
   assert.equal(h.calls.net[0].url, 'https://uakino.best/index.php?do=search');
 });
 
-test('Lampa priority moved from UAKino to UAFresh on the open Card screen: the flag button is back, first', function () {
+test('Lampa priority moved from RKino to UAFresh on the open Card screen: the flag button is back, first', function () {
   var h = boot();
   var root = uafreshRoot(h);
   var screen = h.showCard(root, null, { priority: '.view--uak' });
@@ -253,7 +254,7 @@ test('a broken full event does not throw into Lampa listeners', function () {
   });
 });
 
-var NEED_ANDROID = 'UAKino: потрібен Android-застосунок Lampa';
+var NEED_ANDROID = 'RKino: потрібен Android-застосунок Lampa';
 
 function press(h, movie) {
   var root = h.cardRoot();
@@ -301,21 +302,21 @@ test('uak_debug on: logs go to console with the UAK: prefix', function () {
   assert.ok(h.calls.log.some(function (args) { return args.indexOf(42) !== -1; }), 'press logs the Card id');
 });
 
-test('uak_debug on: steps and statuses also go to Noty with the UAKino: prefix, single requests only to console', function () {
+test('uak_debug on: steps and statuses also go to Noty with the RKino: prefix, single requests only to console', function () {
   var h = boot({ store: { uak_debug: true } });
   h.respond({ err: [{ status: 403, message: 'request error: 403' }] });
   press(h, { id: 42, title: 'Дюна <2>' });
-  assert.ok(h.calls.noty.some(function (t) { return /^UAKino: open uakino 42 Дюна &lt;2&gt;/.test(t); }), h.calls.noty.join('\n'));
-  assert.ok(h.calls.noty.some(function (t) { return /^UAKino: request failed 403/.test(t); }), h.calls.noty.join('\n'));
-  assert.ok(h.calls.noty.every(function (t) { return !/^UAKino: (request (GET|POST)|response)/.test(t); }), h.calls.noty.join('\n'));
-  assert.equal(h.calls.noty[h.calls.noty.length - 1], 'UAKino: сайт заблокував запит (Cloudflare)');
+  assert.ok(h.calls.noty.some(function (t) { return /^RKino: open uakino 42 Дюна &lt;2&gt;/.test(t); }), h.calls.noty.join('\n'));
+  assert.ok(h.calls.noty.some(function (t) { return /^RKino: request failed 403/.test(t); }), h.calls.noty.join('\n'));
+  assert.ok(h.calls.noty.every(function (t) { return !/^RKino: (request (GET|POST)|response)/.test(t); }), h.calls.noty.join('\n'));
+  assert.equal(h.calls.noty[h.calls.noty.length - 1], 'RKino: сайт заблокував запит (Cloudflare)');
 });
 
 test('uak_debug off: no step Noty', function () {
   var h = boot();
   h.respond({ err: [{ status: 403, message: 'request error: 403' }] });
   press(h, { id: 42, title: 'Дюна' });
-  assert.deepEqual(h.calls.noty, ['UAKino: сайт заблокував запит (Cloudflare)']);
+  assert.deepEqual(h.calls.noty, ['RKino: сайт заблокував запит (Cloudflare)']);
 });
 
 test('the uak_debug setting says where steps go: Noty and console', function () {

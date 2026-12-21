@@ -1,4 +1,4 @@
-/* UAKino Lite: pure functions (no Lampa.*). ES5 only. */
+/* RKino: pure functions (no Lampa.*). ES5 only. */
 var UAKCore = (function () {
   'use strict';
 
@@ -904,7 +904,7 @@ var UAKCore = (function () {
     anihubkey: 'AniHub змінив доступ до плеєрів'
   };
 
-  /** Noty text (without the "UAKino:" prefix) for an error { code } or { status, site }. */
+  /** Noty text (without the "RKino:" prefix) for an error { code } or { status, site }. */
   function errorText(e) {
     e = e || {};
     if (e.code && CODE_TEXT[e.code]) return CODE_TEXT[e.code];

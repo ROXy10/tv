@@ -156,7 +156,7 @@ test('an Episode that fails in the chain → Noty, the chain stops with the focu
   h.returnFromPlayer(95);
   h.respond({ ok: '<title>Змініть країну перегляду</title>' });
   h.tick(5000);
-  assert.deepEqual(h.calls.noty, ['UAKino: посилання на відео не знайдено']);
+  assert.deepEqual(h.calls.noty, ['RKino: посилання на відео не знайдено']);
   assert.deepEqual(played(h), [2]);
   assert.equal(h.activeComponent(), 'uak_series');
   // Core Loading.stop toggles the saved controller back on.
@@ -289,7 +289,7 @@ test('fenix 429 in the chain → the fenix Noty, the chain stops on that Episode
   h.respond({ ok: fixture('fenix-player.html') });
   h.respond({ err: [{ status: 429, message: 'request error: 429' }] });
   h.tick(5000);
-  assert.deepEqual(h.calls.noty, ['UAKino: fenix: ліміт серій, спробуйте пізніше або інший плеєр']);
+  assert.deepEqual(h.calls.noty, ['RKino: fenix: ліміт серій, спробуйте пізніше або інший плеєр']);
   assert.deepEqual(played(h), [1]);
   h.Lampa.Controller.toggle('content');
   assert.equal(h.focused(), cards(h)[1]);

@@ -4,7 +4,7 @@
  * Dev proxy for web Lampa (SPEC §8.2). Dependency-free; listens on 127.0.0.1 only.
  *   GET|POST /?url=<enc>  -> forwards to <url>; X-Uak-H-<Name> request headers become <Name>
  *   OPTIONS               -> CORS preflight (X-Uak-H-* makes every request non-simple)
- *   GET /uakino-lite.js   -> dist/uakino-lite.js, re-read on each request
+ *   GET /rkino.js         -> dist/rkino.js, re-read on each request
  * Mimics the Android native client: follows redirects, default User-Agent "Mozilla/5.0",
  * Content-Length > 2 MiB -> "[Response too large, skipped]", network failure -> dropped connection (status 0).
  * Upstream goes through global fetch, which also adds "Accept-Language: *" when the plugin sends none.
@@ -20,7 +20,7 @@ const PREFIX = 'x-uak-h-';
 const MAX_BODY = 2 * 1024 * 1024;
 const TOO_LARGE = '[Response too large, skipped]';
 const TIMEOUT_MS = 30000;
-const DEFAULT_DIST = path.join(__dirname, '..', 'dist', 'uakino-lite.js');
+const DEFAULT_DIST = path.join(__dirname, '..', 'dist', 'rkino.js');
 // No content-encoding: fetch hands over the decoded body.
 const PASS_HEADERS = ['content-type'];
 
@@ -64,7 +64,7 @@ function createServer(opts = {}) {
       return;
     }
 
-    if (req.method === 'GET' && url.pathname === '/uakino-lite.js') {
+    if (req.method === 'GET' && url.pathname === '/rkino.js') {
       fs.readFile(dist, (err, data) => {
         if (err) {
           res.writeHead(404, cors({ 'Content-Type': 'text/plain' }));
@@ -123,8 +123,8 @@ function createServer(opts = {}) {
 if (require.main === module) {
   const port = Number(process.argv[2]) || PORT;
   createServer().listen(port, HOST, () => {
-    console.log(`UAKino dev proxy on http://${HOST}:${port}/`);
-    console.log(`plugin: http://${HOST}:${port}/uakino-lite.js`);
+    console.log(`RKino dev proxy on http://${HOST}:${port}/`);
+    console.log(`plugin: http://${HOST}:${port}/rkino.js`);
     console.log(`in Lampa console: Lampa.Storage.set('uak_dev_proxy', 'http://${HOST}:${port}/')`);
   });
 }

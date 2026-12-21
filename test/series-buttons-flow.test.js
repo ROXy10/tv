@@ -213,7 +213,7 @@ test('nothing found on the other Source → Noty, the screen stays with the remo
   h.respond({ ok: EMPTY_SEARCH });
   h.respond({ ok: EMPTY_SEARCH });
   button(h, 'source').trigger('hover:enter');
-  assert.deepEqual(h.calls.noty, ['UAKino: нічого не знайдено']);
+  assert.deepEqual(h.calls.noty, ['RKino: нічого не знайдено']);
   assert.deepEqual(h.calls.select, []);
   assert.equal(button(h, 'source').text(), 'Джерело: AniHub');
   assert.deepEqual(h.calls.activity.map(function (a) { return a.type; }), ['push']);
@@ -243,7 +243,7 @@ test('a failing playlist on the other Source → Noty, the screen stays', functi
   h.respond({ ok: '{"success":false,"message":"ERR_NOT_DATA"}' });
   h.respond({ err: [{ status: 403, message: 'request error: 403' }] });
   button(h, 'source').trigger('hover:enter');
-  assert.deepEqual(h.calls.noty, ['UAKino: плейлист не отримано']);
+  assert.deepEqual(h.calls.noty, ['RKino: плейлист не отримано']);
   assert.deepEqual(h.calls.select, []);
   assert.equal(button(h, 'source').text(), 'Джерело: AniHub');
   assert.equal(h.calls.toggle[h.calls.toggle.length - 1], 'content');

@@ -1,10 +1,10 @@
 {
-  "name": "uakino-lite",
+  "name": "rkino",
   "version": "0.1.0",
   "private": true,
-  "description": "UAKino Lite plugin for Lampa",
+  "description": "RKino — плагін для Lampa на базі uakino і AniHub",
   "scripts": {
-    "build": "cat src/core.js src/plugin.js > dist/uakino-lite.js",
+    "build": "cat src/core.js src/plugin.js > dist/rkino.js",
     "test": "node --test \"test/*.test.js\"",
     "dev": "node tools/dev-proxy.js"
   },

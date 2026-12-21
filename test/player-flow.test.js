@@ -55,10 +55,10 @@ test('T9a: a failing lazy resolve shows the error Noty and still calls back', fu
   var calls = 0;
   h.respond({ ok: '<title>Змініть країну перегляду</title>' });
   list[1].url(function () { calls++; });
-  assert.deepEqual(h.calls.noty, ['UAKino: посилання на відео не знайдено']);
+  assert.deepEqual(h.calls.noty, ['RKino: посилання на відео не знайдено']);
   assert.equal(calls, 1);
   h.respond({ err: [{ status: 0, message: 'request error: timeout' }] });
   list[2].url(function () { calls++; });
-  assert.equal(h.calls.noty[1], 'UAKino: сторінка / плеєр не відкрився');
+  assert.equal(h.calls.noty[1], 'RKino: сторінка / плеєр не відкрився');
   assert.equal(calls, 2);
 });

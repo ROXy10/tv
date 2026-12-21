@@ -148,7 +148,7 @@ test('a playlist failure is the Noty it was; the rating does not hide it', funct
   h.respond({ err: [{ status: 403, message: 'request error: 403' }] });
   h.rate({ ok: fixture('voice-stats-anime.html') });
   press(h, TWD);
-  assert.deepEqual(h.calls.noty, ['UAKino: плейлист не отримано']);
+  assert.deepEqual(h.calls.noty, ['RKino: плейлист не отримано']);
   assert.equal(h.timers(), 0);
   loaderBalanced(h);
 });
