@@ -1,0 +1,3 @@
+# Fixtures are byte-exact site responses: no line-ending conversion.
+fixtures/** -text
+fixtures/README.md text

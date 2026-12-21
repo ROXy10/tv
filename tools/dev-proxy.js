@@ -1,0 +1,132 @@
+#!/usr/bin/env node
+'use strict';
+/*
+ * Dev proxy for web Lampa (SPEC §8.2). Dependency-free; listens on 127.0.0.1 only.
+ *   GET|POST /?url=<enc>  -> forwards to <url>; X-Uak-H-<Name> request headers become <Name>
+ *   OPTIONS               -> CORS preflight (X-Uak-H-* makes every request non-simple)
+ *   GET /uakino-lite.js   -> dist/uakino-lite.js, re-read on each request
+ * Mimics the Android native client: follows redirects, default User-Agent "Mozilla/5.0",
+ * Content-Length > 2 MiB -> "[Response too large, skipped]", network failure -> dropped connection (status 0).
+ * Upstream goes through global fetch, which also adds "Accept-Language: *" when the plugin sends none.
+ * Usage: node tools/dev-proxy.js [port]; in the Claude sandbox prefix env NODE_USE_ENV_PROXY=1.
+ */
+const http = require('node:http');
+const fs = require('node:fs');
+const path = require('node:path');
+
+const HOST = '127.0.0.1';
+const PORT = 8787;
+const PREFIX = 'x-uak-h-';
+const MAX_BODY = 2 * 1024 * 1024;
+const TOO_LARGE = '[Response too large, skipped]';
+const TIMEOUT_MS = 30000;
+const DEFAULT_DIST = path.join(__dirname, '..', 'dist', 'uakino-lite.js');
+// No content-encoding: fetch hands over the decoded body.
+const PASS_HEADERS = ['content-type'];
+
+function cors(extra) {
+  return Object.assign({ 'Access-Control-Allow-Origin': '*' }, extra);
+}
+
+function upstreamHeaders(reqHeaders) {
+  const out = { 'user-agent': 'Mozilla/5.0' };
+  for (const [name, value] of Object.entries(reqHeaders)) {
+    if (name.startsWith(PREFIX)) out[name.slice(PREFIX.length)] = value;
+  }
+  return out;
+}
+
+// Global fetch, not node:https: Cloudflare challenges node:https on uakino search where fetch and curl pass.
+function forward(target, method, headers, body) {
+  return fetch(target, {
+    method,
+    headers,
+    body: method === 'POST' ? body : undefined,
+    redirect: 'follow',
+    signal: AbortSignal.timeout(TIMEOUT_MS)
+  });
+}
+
+function createServer(opts = {}) {
+  const dist = opts.dist || DEFAULT_DIST;
+  const log = opts.log || console.log;
+
+  return http.createServer((req, res) => {
+    const url = new URL(req.url, `http://${HOST}`);
+
+    if (req.method === 'OPTIONS') {
+      res.writeHead(204, cors({
+        'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
+        'Access-Control-Allow-Headers': req.headers['access-control-request-headers'] || '*',
+        'Access-Control-Max-Age': '600'
+      }));
+      res.end();
+      return;
+    }
+
+    if (req.method === 'GET' && url.pathname === '/uakino-lite.js') {
+      fs.readFile(dist, (err, data) => {
+        if (err) {
+          res.writeHead(404, cors({ 'Content-Type': 'text/plain' }));
+          res.end(`no build at ${dist}: run npm run build`);
+          return;
+        }
+        res.writeHead(200, cors({ 'Content-Type': 'application/javascript; charset=utf-8', 'Cache-Control': 'no-store' }));
+        res.end(data);
+      });
+      return;
+    }
+
+    if (req.method !== 'GET' && req.method !== 'POST') {
+      res.writeHead(405, cors());
+      res.end();
+      return;
+    }
+
+    let target = null;
+    try {
+      target = new URL(url.searchParams.get('url'));
+    } catch (e) {
+      target = null;
+    }
+    if (url.pathname !== '/' || !target || !/^https?:$/.test(target.protocol)) {
+      res.writeHead(400, cors({ 'Content-Type': 'text/plain' }));
+      res.end('expected /?url=<http(s) url>');
+      return;
+    }
+
+    const chunks = [];
+    req.on('data', (c) => chunks.push(c));
+    req.on('end', () => {
+      const body = Buffer.concat(chunks);
+      forward(target, req.method, upstreamHeaders(req.headers), body).then(async (up) => {
+        log(`proxy ${req.method} ${target.href} -> ${up.status}`);
+        if (Number(up.headers.get('content-length')) > MAX_BODY) {
+          up.body && up.body.cancel();
+          res.writeHead(200, cors({ 'Content-Type': 'text/plain' }));
+          res.end(TOO_LARGE);
+          return;
+        }
+        const data = Buffer.from(await up.arrayBuffer());
+        const headers = cors();
+        for (const name of PASS_HEADERS) if (up.headers.get(name)) headers[name] = up.headers.get(name);
+        res.writeHead(up.status, headers);
+        res.end(data);
+      }).catch((err) => {
+        log(`proxy ${req.method} ${target.href} failed: ${err.message}`);
+        res.destroy();
+      });
+    });
+  });
+}
+
+if (require.main === module) {
+  const port = Number(process.argv[2]) || PORT;
+  createServer().listen(port, HOST, () => {
+    console.log(`UAKino dev proxy on http://${HOST}:${port}/`);
+    console.log(`plugin: http://${HOST}:${port}/uakino-lite.js`);
+    console.log(`in Lampa console: Lampa.Storage.set('uak_dev_proxy', 'http://${HOST}:${port}/')`);
+  });
+}
+
+module.exports = { createServer };

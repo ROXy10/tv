@@ -1,0 +1,593 @@
+/* UAKino Lite: Lampa glue (network, UI, settings, init). ES5 only. */
+(function (root, core) {
+  'use strict';
+
+  var ICON = '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M8 5v14l11-7z"/></svg>';
+
+  /** Builds the plugin against env (window in Lampa, a fake in tests); start() wires it up. */
+  function create(env) {
+    var Lampa = env.Lampa;
+    var KEYS = core.KEYS;
+
+    // --- util ---
+
+    function flag(key) {
+      var v = Lampa.Storage.field(key);
+      return v === true || v === 'true';
+    }
+
+    function log() {
+      if (!flag(KEYS.debug) || !env.console) return;
+      var args = ['UAK:'].concat(Array.prototype.slice.call(arguments));
+      env.console.log.apply(env.console, args);
+    }
+
+    function noty(text) {
+      Lampa.Noty.show('UAKino: ' + text);
+    }
+
+    /** err callback that tags the error with its site for errorText. */
+    function siteErr(site, err) {
+      return function (e) {
+        e.site = site;
+        err(e);
+      };
+    }
+
+    /** A step or status: console like log(), plus a Noty under uak_debug (single requests stay console-only). */
+    function logStep() {
+      log.apply(null, arguments);
+      if (flag(KEYS.debug)) noty(core.escapeHtml(Array.prototype.slice.call(arguments).join(' ')));
+    }
+
+    // --- net ---
+
+    // For keys not registered via addParam, where Storage.field would return 'undefined'.
+    function stored(key) {
+      return Lampa.Storage.get(key, '');
+    }
+
+    function devProxy() {
+      return String(stored(KEYS.devProxy) || '');
+    }
+
+    function hasNative() {
+      return Lampa.Platform.is('android') && typeof env.AndroidJS !== 'undefined';
+    }
+
+    /** 'native' on the Android app, 'proxy' in web Lampa with uak_dev_proxy, '' when unsupported. */
+    function netMode() {
+      if (hasNative()) return 'native';
+      return devProxy() ? 'proxy' : '';
+    }
+
+    /**
+     * The single network seam: ok(body) with the raw text, err({status, message}); status 0 = network/timeout.
+     * Returns the Lampa.Reguest so a cancel can clear() it (that silences callbacks, it does not abort).
+     */
+    function request(url, opts, ok, err) {
+      var proxied = netMode() === 'proxy';
+      var r = core.buildRequest(url, opts, proxied ? devProxy() : '');
+      var net = new Lampa.Reguest();
+      function fail(e) {
+        logStep('request failed', e.status, e.message, url);
+        err(e);
+      }
+      log('request', r.post ? 'POST' : 'GET', url);
+      // silent() is always $.ajax; native() is AndroidJS on Android.
+      net[proxied ? 'silent' : 'native'](r.url, function (body) {
+        var e = core.bodyError(body);
+        if (e) return fail(e);
+        log('response', url, body && body.length);
+        ok(body);
+      }, function (a, b) {
+        fail(core.classifyError(a, b));
+      }, r.post, r.params);
+      return net;
+    }
+
+    // --- settings ---
+
+    function addSettings() {
+      var api = Lampa.SettingsApi;
+      api.addComponent({ component: 'uak', name: 'UAKino Lite', icon: ICON });
+      api.addParam({
+        component: 'uak',
+        // input needs values: '' or the settings screen throws on render.
+        param: { name: KEYS.host, type: 'input', values: '', default: core.DEFAULT_HOST, placeholder: core.DEFAULT_HOST },
+        field: { name: 'Дзеркало uakino', description: 'Адреса сайту uakino' }
+      });
+      api.addParam({
+        component: 'uak',
+        param: { name: KEYS.anihub, type: 'trigger', default: true },
+        field: { name: 'AniHub для аніме', description: 'Шукати аніме на AniHub' }
+      });
+      api.addParam({
+        component: 'uak',
+        param: { name: KEYS.debug, type: 'trigger', default: false },
+        field: { name: 'Режим налагодження', description: 'Кроки й статуси в Noty та console з префіксом UAK:' }
+      });
+    }
+
+    // --- task: one loader-wrapped step of the flow ---
+
+    var activeTask = null;
+
+    /** Network for Sources: callbacks of a cancelled task are dropped, so its later steps never run. */
+    function srcRequest(url, opts, ok, err) {
+      var task = activeTask;
+      function live() { return !task || task.live; }
+      var net = request(url, opts, function (body) {
+        if (!live()) return;
+        try {
+          ok(body);
+        } catch (ex) {
+          logStep('parse failed', url, ex && ex.message);
+          err({ status: 0, message: String(ex && ex.message) });
+        }
+      }, function (e) {
+        if (live()) err(e);
+      });
+      if (task) task.nets.push(net);
+      return net;
+    }
+
+    /**
+     * Runs work(ok, err) under Lampa.Loading; ok/err close the loader once, err shows a Noty and goes back to the menu.
+     * Cancel clears the task's requests and returns to the current menu level (or the Card screen).
+     */
+    function runTask(menu, work, ok) {
+      var task = { live: true, nets: [] };
+      function finish() {
+        task.live = false;
+        if (activeTask === task) activeTask = null;
+        Lampa.Loading.stop();
+      }
+      activeTask = task;
+      Lampa.Loading.start(function () {
+        if (!task.live) return;
+        logStep('cancel');
+        finish();
+        for (var i = 0; i < task.nets.length; i++) task.nets[i].clear();
+        menu.reshow();
+      });
+      work(function () {
+        if (!task.live) return;
+        finish();
+        ok.apply(null, arguments);
+      }, function (e) {
+        if (!task.live) return;
+        finish();
+        log('failed', e && e.status, e && (e.code || e.message));
+        noty(core.errorText(e));
+        menu.reshow(true);
+      });
+    }
+
+    // --- menu: own level stack, since Select hides itself before onSelect ---
+
+    /** other = { title, run } puts the Source switch atop the first visible level (§4.7). */
+    function makeMenu(back, sourceName, other) {
+      var stack = [];
+      function withSwitch(level) {
+        return {
+          name: level.name,
+          items: [{ title: core.escapeHtml(other.title), uakSwitch: true }].concat(level.items),
+          select: function (item) {
+            if (item.uakSwitch) other.run();
+            else level.select(item);
+          }
+        };
+      }
+      function show(level) {
+        Lampa.Select.show({
+          title: sourceName + ' — ' + level.name,
+          items: level.items,
+          onSelect: function (item) { level.select(item); },
+          // Core Select has no Timeline support; Timeline.update refreshes the bar by data-hash.
+          onDraw: function ($item, item) {
+            if (item.timeline) $item.append(Lampa.Timeline.render(item.timeline));
+          },
+          onBack: function () {
+            stack.pop();
+            menu.reshow();
+          }
+        });
+      }
+      var menu = {
+        /** level = { name, items: [{ title, selected?, timeline? }], select(item) }; items' titles must be HTML-escaped. */
+        push: function (level) {
+          if (!stack.length && other) level = withSwitch(level);
+          stack.push(level);
+          show(level);
+        },
+        /** After an error with no level yet, the switch alone stays reachable (§4.9). */
+        reshow: function (failed) {
+          if (stack.length) show(stack[stack.length - 1]);
+          else if (failed && other) menu.push({ name: core.LEVEL.title, items: [], select: function () {} });
+          else Lampa.Controller.toggle(back);
+        },
+        /** True when the next pushed level is the first visible one and carries the Source switch. */
+        switchNext: function () { return !!other && !stack.length; }
+      };
+      return menu;
+    }
+
+    // Launched from the "Смотреть" list the controller is the closed select; that and 'loading' mean the card buttons.
+    function returnController() {
+      var c = Lampa.Controller.enabled();
+      var name = c && c.name;
+      return !name || name === 'select' || name === 'loading' ? 'full_start' : name;
+    }
+
+    // --- players ---
+
+    function uakHost() {
+      return core.hostOf(Lampa.Storage.field(KEYS.host));
+    }
+
+    var players = {
+      ashdi: function (url, referer, ok, err) {
+        srcRequest(url, { referer: referer }, function (html) {
+          var r = core.extractAshdiFile(html);
+          if (!r) return err({ code: 'nofile' });
+          if (r.encoded) return err({ code: 'encoded' });
+          ok(r);
+        }, siteErr('ashdi', err));
+      },
+      // The playback token is bound to the User-Agent, so both requests rely on the same client default.
+      fenix: function (url, referer, ok, err) {
+        var fenixErr = siteErr('fenix', err);
+        srcRequest(url, {}, function (html) {
+          var p = core.parseFenixPage(html);
+          if (!p) return err({ code: 'nofile' });
+          srcRequest(p.api, { headers: { 'X-Fenix-Playback': p.playback } }, function (body) {
+            var stream = core.fenixStreamUrl(body, p.media);
+            if (stream) ok({ url: stream });
+            else err({ code: 'nofile' });
+          }, fenixErr);
+        }, fenixErr);
+      }
+    };
+
+    // --- sources (SPEC §3): search(card, ok(titles, auto, level), err), open(title, ok(voices), err) ---
+
+    var SEARCH_PAGE_SIZE = 10;
+    var ACCEPT_LANGUAGE = 'uk,en;q=0.8';
+
+    function logOthers(urls) {
+      for (var i = 0; i < urls.length; i++) log('skipped: player not supported', urls[i]);
+    }
+
+    /** Gives each Episode resolve() through its Voice's Player, with the Source referer. */
+    function playable(voices, referer) {
+      voices.forEach(function (v) {
+        v.episodes = v.episodes.map(function (ep) {
+          return { n: ep.n, title: ep.title, resolve: function (ok, err) { players[v.player](ep.file, referer, ok, err); } };
+        });
+      });
+      return voices;
+    }
+
+    function makeUakino() {
+      function searchPage(q, kind, ok, err) {
+        var host = uakHost();
+        var post = 'do=search&subaction=search&story=' + encodeURIComponent(q.story) +
+          (q.page > 1 ? '&from_page=' + q.page : '');
+        srcRequest(host + '/index.php?do=search', { post: post, origin: host }, function (html) {
+          var r = core.parseSearch(html, kind);
+          for (var i = 0; i < r.items.length; i++) r.items[i].url = core.rewriteHost(r.items[i].url, host);
+          ok(r);
+        }, siteErr('uakino', err));
+      }
+
+      // Sequential: uk name → original → page 2 of full pages; a film stops at the first auto-select.
+      function search(card, ok, err) {
+        var kind = core.cardKind(card);
+        var names = core.cardNames(card);
+        var queries = [];
+        if (names[0]) queries.push({ story: names[0], page: 1 });
+        if (names[1] && core.norm(names[1]) !== core.norm(names[0])) queries.push({ story: names[1], page: 1 });
+        var found = [];
+        var next = 0;
+
+        function done() {
+          var m = kind === 'movie' ? core.matchFilms(found, card) : core.groupSeasons(found, card);
+          ok(m.titles, m.auto, m.level);
+        }
+
+        function step() {
+          if (next >= queries.length) return done();
+          var q = queries[next++];
+          searchPage(q, kind, function (r) {
+            found = core.mergeTitles(found, r.items);
+            if (q.page === 1 && r.count >= SEARCH_PAGE_SIZE) queries.push({ story: q.story, page: 2 });
+            if (kind === 'movie' && core.matchFilms(found, card).auto) return done();
+            step();
+          }, function (e) {
+            if (found.length) done();
+            else err(e);
+          });
+        }
+
+        step();
+      }
+
+      // playlists.php → on failure the Title page: player on it → xfield from data-xfname → ashdi iframe (§4.4).
+      function open(title, ok, err) {
+        var host = uakHost();
+        var page = core.rewriteHost(title.url, host);
+
+        function done(voices) {
+          ok(playable(voices, host + '/'));
+        }
+
+        function noPlaylist() {
+          err({ code: 'playlist' });
+        }
+
+        function playlist(xfield, fail) {
+          var url = host + '/engine/ajax/playlists.php?news_id=' + title.id + '&xfield=' + encodeURIComponent(xfield) +
+            '&time=' + new Date().getTime();
+          srcRequest(url, { ajax: true, referer: page }, function (body) {
+            logOthers(core.otherPlayers(body));
+            var voices = core.parsePlaylist(body);
+            if (voices) done(voices);
+            else fail();
+          }, function () { fail(); });
+        }
+
+        function titlePage() {
+          // Allowed hosts (§6): a search href that rewriteHost left elsewhere is not requested.
+          if (core.urlHost(page) !== core.urlHost(host)) {
+            logStep('skipped: Title page off uak_host', page);
+            return noPlaylist();
+          }
+          logStep('playlist empty, trying the Title page', page);
+          // Without Accept-Language Cloudflare answers Title pages with a challenge (403).
+          srcRequest(page, { referer: host + '/', headers: { 'Accept-Language': ACCEPT_LANGUAGE } }, function (html) {
+            var p = core.parseTitlePage(html);
+            logOthers(p.others);
+            if (p.player) return done(p.player);
+            if (p.xfield) return playlist(p.xfield, function () { return p.iframe ? done(p.iframe) : noPlaylist(); });
+            if (p.iframe) return done(p.iframe);
+            noPlaylist();
+          }, function (e) {
+            logStep('Title page failed', e.status);
+            noPlaylist();
+          });
+        }
+
+        playlist('playlist', titlePage);
+      }
+
+      return { id: 'uakino', name: 'UAKino', search: search, open: open };
+    }
+
+    function makeAnihub() {
+      // IMDb first, then the original and the Ukrainian name; the first query with Titles wins (≤ 3 requests).
+      function search(card, ok, err) {
+        var names = core.cardNames(card);
+        var imdb = core.anihubImdb(card);
+        var queries = [];
+        if (imdb) queries.push({ q: 'imdb_id=' + encodeURIComponent(imdb), byName: false });
+        if (names[1]) queries.push({ q: 'search=' + encodeURIComponent(names[1]), byName: true });
+        if (names[0] && core.norm(names[0]) !== core.norm(names[1])) {
+          queries.push({ q: 'search=' + encodeURIComponent(names[0]), byName: true });
+        }
+        var next = 0;
+        function step() {
+          if (next >= queries.length) return ok([], null, core.LEVEL.title);
+          var q = queries[next++];
+          srcRequest(core.ANIHUB_API + '/anime?' + q.q + '&page_size=20', {}, function (body) {
+            var r = core.anihubTitles(body, card, q.byName);
+            if (r.titles.length) return ok(r.titles, r.auto, r.level);
+            step();
+          }, siteErr('anihub', err));
+        }
+        step();
+      }
+
+      function open(title, ok, err) {
+        var url = core.ANIHUB_SITE + '/api/anime/' + title.id + '/episode-sources';
+        srcRequest(url, { headers: { 'X-API-Key': core.anihubKey(new Date()) } }, function (body) {
+          var r = core.parseAnihubSources(body);
+          logOthers(r.skipped);
+          if (title.season === null) title.season = r.season;
+          if (!r.voices.length) return err({ code: 'nofile' });
+          ok(playable(r.voices, core.ANIHUB_SITE + '/'));
+        }, function (e) {
+          // 404 here means the key or the endpoint changed (ADR 0001), not a missing Title.
+          if (e.status === 404) e.code = 'anihubkey';
+          siteErr('anihub', err)(e);
+        });
+      }
+
+      return { id: 'anihub', name: 'AniHub', search: search, open: open };
+    }
+
+    var SOURCES = { uakino: makeUakino(), anihub: makeAnihub() };
+
+    /** Source ids for the Card, default first (§3): the saved Source, else AniHub for anime with uak_anihub on. */
+    function cardSources(card) {
+      var ids = core.isAnime(card) && flag(KEYS.anihub) ? ['anihub', 'uakino'] : ['uakino'];
+      return core.orderSources(ids, savedChoice(card));
+    }
+
+    // --- saved Card choice (§4.7) ---
+
+    function choices() {
+      return core.readChoices(stored(KEYS.choices));
+    }
+
+    function savedChoice(card) {
+      return choices()[core.choiceKey(card)];
+    }
+
+    function saveChoice(ctx, voice) {
+      var value = { source: ctx.source.id, studio: voice.studio, player: voice.player, t: new Date().getTime() };
+      Lampa.Storage.set(KEYS.choices, core.saveChoice(choices(), core.choiceKey(ctx.card), value));
+    }
+
+    // --- flow ---
+
+    // The Програвач reads time to resume and calls handler to save; Lampa's own hash so marks match the core's.
+    function timeline(ctx, ep) {
+      return Lampa.Timeline.view(core.progressHash(core.progressOf(ctx.card, ctx.title, ep), Lampa.Utils.hash));
+    }
+
+    // The Програвач plays a playlist item as is, so each item carries its own title, card and timeline.
+    function playItem(ctx, ep) {
+      return { title: core.cardNames(ctx.card)[0] + ' — ' + ep.title, card: ctx.card, timeline: timeline(ctx, ep) };
+    }
+
+    function setStream(item, r) {
+      item.url = r.url;
+      if (r.quality) item.quality = r.quality;
+    }
+
+    // Lampa ignores every later lazy item until call() runs, so it runs on failure too.
+    function lazyUrl(item, ep) {
+      return function (call) {
+        ep.resolve(function (r) {
+          setStream(item, r);
+          call();
+        }, function (e) {
+          logStep('lazy resolve failed', ep.title, e && (e.code || e.status));
+          item.url = '';
+          call();
+        });
+      };
+    }
+
+    function playEpisode(ctx, voice, ep) {
+      runTask(ctx.menu, function (ok, err) { ep.resolve(ok, err); }, function (r) {
+        var data = playItem(ctx, ep);
+        setStream(data, r);
+        // The external Програвач sees only data.playlist (string urls), the built-in one also Player.playlist.
+        var list = voice.episodes.length > 1 ? voice.episodes.map(function (e) {
+          var item = playItem(ctx, e);
+          if (e === ep) setStream(item, r);
+          else item.url = lazyUrl(item, e);
+          return item;
+        }) : null;
+        if (list) data.playlist = list;
+        logStep('play', r.url);
+        saveChoice(ctx, voice);
+        Lampa.Player.play(data);
+        if (list) Lampa.Player.playlist(list);
+      });
+    }
+
+    // A film Voice has one Episode and plays at once.
+    function chooseVoice(ctx, voice) {
+      if (voice.episodes.length === 1) return playEpisode(ctx, voice, voice.episodes[0]);
+      ctx.menu.push({
+        name: core.LEVEL.episode,
+        items: voice.episodes.map(function (ep) {
+          return { title: core.escapeHtml(ep.title), ep: ep, timeline: timeline(ctx, ep) };
+        }),
+        select: function (item) { playEpisode(ctx, voice, item.ep); }
+      });
+    }
+
+    function openTitle(ctx, title) {
+      runTask(ctx.menu, function (ok, err) { ctx.source.open(title, ok, err); }, function (voices) {
+        ctx.title = title;
+        voices = core.orderVoices(voices);
+        // As the first visible level a lone Voice still shows: it carries the Source switch (A2).
+        if (voices.length === 1 && !ctx.menu.switchNext()) return chooseVoice(ctx, voices[0]);
+        // Highlight only: Select focuses the first .selected item, the user still picks.
+        var last = core.pickVoice(voices, savedChoice(ctx.card));
+        ctx.menu.push({
+          name: core.LEVEL.voice,
+          items: voices.map(function (v, i) {
+            return { title: core.escapeHtml(core.voiceLabel(v)), voice: v, selected: i === last };
+          }),
+          select: function (item) { chooseVoice(ctx, item.voice); }
+        });
+      });
+    }
+
+    // ids[0] is searched, ids[1] is offered by the switch; switching starts a fresh menu, so Back leads to the Card screen.
+    function openSource(card, ids, back) {
+      var source = SOURCES[ids[0]];
+      var other = ids[1] && {
+        title: '→ Шукати на ' + SOURCES[ids[1]].name,
+        run: function () { openSource(card, [ids[1], ids[0]], back); }
+      };
+      var ctx = { card: card, source: source, menu: makeMenu(back, source.name, other) };
+      logStep('open', source.id, card.id, core.cardNames(card)[0], netMode());
+      runTask(ctx.menu, function (ok, err) { source.search(card, ok, err); }, function (titles, auto, level) {
+        if (!titles.length) {
+          noty(core.errorText({ code: 'notfound' }));
+          return ctx.menu.reshow(true);
+        }
+        if (auto) return openTitle(ctx, auto);
+        ctx.menu.push({
+          name: level || core.LEVEL.title,
+          items: titles.map(function (t) { return { title: core.escapeHtml(t.label || core.titleLabel(t)), item: t }; }),
+          select: function (it) { openTitle(ctx, it.item); }
+        });
+      });
+    }
+
+    function openCard(card) {
+      card = card || {};
+      openSource(card, cardSources(card), returnController());
+    }
+
+    // --- init ---
+
+    function onButton(card) {
+      if (!netMode()) {
+        noty('потрібен Android-застосунок Lampa');
+        return;
+      }
+      openCard(card);
+    }
+
+    var BUTTON_HTML = '<div class="full-start__button selector view--uak" data-subtitle="UAKino Lite">' +
+      ICON + '<span>UAKino</span></div>';
+
+    // In the current layout .view--torrent sits in the hidden list behind "Смотреть", so the button shows up there.
+    function addButton(e) {
+      if (e.type !== 'complite') return;
+      try {
+        var root = e.object.activity.render();
+        if (root.find('.view--uak').length) return;
+        var btn = (env.$ || env.jQuery)(BUTTON_HTML);
+        var card = e.data.movie;
+        btn.on('hover:enter', function () { onButton(card); });
+        var torrent = root.find('.view--torrent');
+        if (torrent.length) {
+          torrent.first().after(btn);
+          return;
+        }
+        var box = root.find('.full-start-new__buttons');
+        if (!box.length) box = root.find('.full-start__buttons');
+        box.first().append(btn);
+      } catch (err) {
+        // Subscribe.send stops at the first throw, which would break other plugins' listeners.
+        log('button failed', err && err.message);
+      }
+    }
+
+    function init() {
+      addSettings();
+      Lampa.Listener.follow('full', addButton);
+    }
+
+    function start() {
+      if (env.uak_lite_started) return;
+      env.uak_lite_started = true;
+      if (env.appready) init();
+      else Lampa.Listener.follow('app', function (e) { if (e.type === 'ready') init(); });
+    }
+
+    return { start: start, request: request };
+  }
+
+  if (typeof module !== 'undefined' && module.exports) module.exports = create;
+  if (root && root.Lampa && root.Lampa.Listener) create(root).start();
+})(typeof window !== 'undefined' ? window : this, typeof UAKCore !== 'undefined' ? UAKCore : require('./core.js'));
