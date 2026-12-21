@@ -182,6 +182,17 @@ test('an episode API answer without hls_master_url → "посилання на 
   assert.deepEqual(h.calls.noty, ['UAKino: посилання на відео не знайдено']);
 });
 
+test('a non-JSON 200 from the episode API → "посилання на відео не знайдено", not the network text', function () {
+  var h = boot();
+  toFenixEpisodes(h);
+  pick(h, 'Amanogawa · fenix');
+  h.respond({ ok: fixture('fenix-player.html') });
+  h.respond({ ok: '<html><body>Bad Gateway</body></html>' });
+  pick(h, 'Кінець пригоди');
+  assert.deepEqual(h.calls.noty, ['UAKino: посилання на відео не знайдено']);
+  loaderBalanced(h);
+});
+
 test('an AniHub Season hashes progress with its season_number from episode-sources', function () {
   var h = boot();
   h.respond({ ok: fixture('anihub-search-imdb-frieren.json') });

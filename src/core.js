@@ -87,6 +87,15 @@ var UAKCore = (function () {
     return new DOMParser().parseFromString(html, 'text/html');
   }
 
+  /** JSON.parse that gives null for a body that is not JSON. */
+  function parseJson(s) {
+    try {
+      return JSON.parse(s);
+    } catch (e) {
+      return null;
+    }
+  }
+
   function toArray(list) {
     return Array.prototype.slice.call(list || []);
   }
@@ -332,12 +341,7 @@ var UAKCore = (function () {
 
   /** playlists.php body → [Voice] with Episode.file instead of resolve; null when there is no playlist. */
   function parsePlaylist(body) {
-    var data;
-    try {
-      data = JSON.parse(body);
-    } catch (e) {
-      return null;
-    }
+    var data = parseJson(body);
     if (!data || data.success !== true || !data.response) return null;
     var root = doc(data.response);
     var lists = toArray(root.querySelectorAll('.playlists-lists li[data-id]'));
@@ -355,12 +359,7 @@ var UAKCore = (function () {
 
   /** playlists.php body → data-file URLs of players other than ashdi, which the parsers skip. */
   function otherPlayers(body) {
-    var data;
-    try {
-      data = JSON.parse(body);
-    } catch (e) {
-      return [];
-    }
+    var data = parseJson(body);
     return data && data.response ? otherFiles(doc(data.response)) : [];
   }
 
@@ -422,13 +421,7 @@ var UAKCore = (function () {
 
   /** Storage value (object, JSON string or junk) → choices object. */
   function readChoices(raw) {
-    if (typeof raw === 'string') {
-      try {
-        raw = JSON.parse(raw);
-      } catch (e) {
-        return {};
-      }
-    }
+    if (typeof raw === 'string') raw = parseJson(raw);
     return raw && typeof raw === 'object' && !(raw instanceof Array) ? raw : {};
   }
 
@@ -530,11 +523,7 @@ var UAKCore = (function () {
   // Spacing around '=' differs between the two globals.
   function fenixGlobal(html, name) {
     var m = new RegExp('window\\.FENIX_' + name + '\\s*=\\s*(\\{.*?\\});').exec(html);
-    try {
-      return m ? JSON.parse(m[1]) : {};
-    } catch (e) {
-      return {};
-    }
+    return (m && parseJson(m[1])) || {};
   }
 
   /** fenix vod page → { api: episode API URL, playback, media: tokens }, or null when anything is missing. */
@@ -550,7 +539,7 @@ var UAKCore = (function () {
 
   /** Episode API body + media token → playable master URL, or null. */
   function fenixStreamUrl(body, media) {
-    var url = ((JSON.parse(body) || {}).episode || {}).hls_master_url;
+    var url = ((parseJson(body) || {}).episode || {}).hls_master_url;
     return url ? url + (url.indexOf('?') < 0 ? '?' : '&') + 'token=' + media : null;
   }
 
