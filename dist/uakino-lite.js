@@ -456,13 +456,32 @@ var UAKCore = (function () {
     return LEVEL.season + ' ' + ((title && title.season) || 1) + ' • ' + voiceName(voice);
   }
 
-  // --- Autonext after the external Програвач (§4.8) ---
+  /** Index of the tab to open first: the saved choice's Title (same Source), else 0. */
+  function resumeTab(tabs, choice) {
+    if (!choice || choice.title == null) return 0;
+    for (var i = 0; i < tabs.length; i++) {
+      // uakino and AniHub ids are both numbers and may collide.
+      if (tabs[i].source === choice.source && String(tabs[i].id) === String(choice.title)) return i;
+    }
+    return 0;
+  }
 
-  /** The Episode after ep in its Voice, or null after the last. */
+  /** The Episode after ep in its Voice; null after the last (no jump to the next Title, US 49). */
   function nextEpisode(voice, ep) {
     var i = voice.episodes.indexOf(ep);
-    return i >= 0 && i + 1 < voice.episodes.length ? voice.episodes[i + 1] : null;
+    return i < 0 ? null : voice.episodes[i + 1] || null;
   }
+
+  /** Episode to focus (US 42–43): the last one with progress, the next once it is watched; none → the first. */
+  function resumeEpisode(voice, percents) {
+    for (var i = voice.episodes.length - 1; i >= 0; i--) {
+      var ep = voice.episodes[i];
+      if (Number(percents[i]) > 0) return watched(percents[i]) ? nextEpisode(voice, ep) || ep : ep;
+    }
+    return voice.episodes[0];
+  }
+
+  // --- Autonext after the external Програвач (§4.8) ---
 
   /**
    * What the Series screen does when the external Програвач returns ep with percent: { next } counts down to it,
@@ -476,7 +495,7 @@ var UAKCore = (function () {
     return o.tab + 1 < o.tabs ? { tab: o.tab + 1 } : null;
   }
 
-  // --- saved Card choice: uak_choices = { '<movie|tv>_<id>': { source, studio, player, t } } ---
+  // --- saved Card choice: uak_choices = { '<movie|tv>_<id>': { source, studio, player, title, t } } ---
 
   var CHOICES_MAX = 200;
 
@@ -865,10 +884,12 @@ var UAKCore = (function () {
     voiceLabel: voiceLabel,
     episodeMeta: episodeMeta,
     tabLabel: tabLabel,
+    resumeTab: resumeTab,
+    nextEpisode: nextEpisode,
+    resumeEpisode: resumeEpisode,
     voiceName: voiceName,
     cardMeta: cardMeta,
     watched: watched,
-    nextEpisode: nextEpisode,
     autoNext: autoNext,
     choiceKey: choiceKey,
     readChoices: readChoices,
@@ -1327,7 +1348,8 @@ if (typeof module !== 'undefined' && module.exports) module.exports = UAKCore;
     }
 
     function saveChoice(ctx, voice) {
-      var value = { source: ctx.source.id, studio: voice.studio, player: voice.player, t: new Date().getTime() };
+      var value = { source: ctx.source.id, studio: voice.studio, player: voice.player, title: ctx.title && ctx.title.id,
+        t: new Date().getTime() };
       Lampa.Storage.set(KEYS.choices, core.saveChoice(choices(), core.choiceKey(ctx.card), value));
     }
 
@@ -1449,8 +1471,10 @@ if (typeof module !== 'undefined' && module.exports) module.exports = UAKCore;
           return ctx.menu.reshow(true);
         }
         if (auto) return openTitle(ctx, auto, titles);
-        // Seasons and a Franchise are tabs; a Тайтл level is an ambiguous search and stays a menu.
-        if (core.cardKind(card) === 'serial' && level !== core.LEVEL.title) return openTitle(ctx, titles[0], titles);
+        // Seasons and a Franchise are tabs, the last watched opens; a Тайтл level is an ambiguous search and stays a menu.
+        if (core.cardKind(card) === 'serial' && level !== core.LEVEL.title) {
+          return openTitle(ctx, titles[core.resumeTab(titles, savedChoice(card))], titles);
+        }
         ctx.menu.push({
           name: level || core.LEVEL.title,
           items: titles.map(function (t) { return { title: core.escapeHtml(t.label || core.titleLabel(t)), item: t }; }),
@@ -1498,6 +1522,8 @@ if (typeof module !== 'undefined' && module.exports) module.exports = UAKCore;
       // last: any element focused last (a button, tab or card); zone: where it is.
       var last = null;
       var lastCard = null;
+      // The card "where I stopped" in the grid shown, focused when nothing else was.
+      var resume = null;
       var zone = 'grid';
       // Voices of the tabs opened on this screen, by tab index; gone with the screen.
       var opened = [];
@@ -1556,8 +1582,10 @@ if (typeof module !== 'undefined' && module.exports) module.exports = UAKCore;
         voiceBtn.text('Озвучка: ' + core.voiceName(voice));
         var meta = core.episodeMeta(ctx.title, voice);
         var backdrop = ctx.card.backdrop_path ? Lampa.Api.img(ctx.card.backdrop_path, 'w300') : '';
+        var percents = [];
         voice.episodes.forEach(function (ep) {
           var view = timeline(ctx, ep);
+          percents.push(view.percent);
           var el = $('<div class="uak-ep selector"><div class="uak-ep__img"></div><div class="uak-ep__num"></div>' + EYE +
             '<div class="uak-ep__body"><div class="uak-ep__name"></div><div class="uak-ep__meta"></div></div></div>');
           el.attr('data-uak-hash', view.hash).toggleClass('uak-ep--watched', core.watched(view.percent));
@@ -1572,6 +1600,7 @@ if (typeof module !== 'undefined' && module.exports) module.exports = UAKCore;
           el.on('hover:enter', function () { playEpisode(ctx, voice, ep); });
           grid.append(el);
         });
+        resume = grid.children()[voice.episodes.indexOf(core.resumeEpisode(voice, percents))];
       }
 
       // The bar redraws itself; the eye is ours.
@@ -1727,8 +1756,8 @@ if (typeof module !== 'undefined' && module.exports) module.exports = UAKCore;
         Lampa.Controller.add('content', {
           toggle: function () {
             Lampa.Controller.collectionSet(html);
-            // First visit: the first Episode, not the buttons above the grid.
-            focusOn(last || grid.find('.selector')[0]);
+            // First visit: the Episode where I stopped, not the buttons above the grid.
+            focusOn(last || resume);
           },
           left: function () { move('left', 'menu'); },
           right: function () { move('right'); },
@@ -1737,7 +1766,7 @@ if (typeof module !== 'undefined' && module.exports) module.exports = UAKCore;
             else move('up', 'head');
           },
           down: function () {
-            if (zone === 'tabs') focusOn(lastCard || grid.find('.selector')[0]);
+            if (zone === 'tabs') focusOn(lastCard || resume);
             else move('down');
           },
           back: function () { Lampa.Activity.backward(); }

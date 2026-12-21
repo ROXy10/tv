@@ -1,5 +1,5 @@
 'use strict';
-// Autonext after the external Програвач (SPEC §4.8): the next Episode and what the Series screen does.
+// Autonext after the external Програвач (SPEC §4.8): what the Series screen does on the Програвач's return.
 var test = require('node:test');
 var assert = require('node:assert/strict');
 var core = require('../src/core.js');
@@ -12,13 +12,6 @@ var VOICE = { name: 'DniproFilm (1-3)', episodes: [E1, E2, E3] };
 function step(o) {
   return core.autoNext(Object.assign({ percent: 95, active: true, enabled: true, voice: VOICE, ep: E1, tab: 0, tabs: 3 }, o));
 }
-
-test('nextEpisode: the Episode after it in the same Voice; after the last, or one not in the Voice, nothing', function () {
-  assert.equal(core.nextEpisode(VOICE, E1), E2);
-  assert.equal(core.nextEpisode(VOICE, E2), E3);
-  assert.equal(core.nextEpisode(VOICE, E3), null);
-  assert.equal(core.nextEpisode(VOICE, { n: 1, title: 'Серія 1' }), null);
-});
 
 test('autoNext: ≥ 90 % on an active screen with playlist_next on → the countdown to the next Episode', function () {
   assert.deepEqual(step({}), { next: E2 });

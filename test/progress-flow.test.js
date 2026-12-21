@@ -62,8 +62,9 @@ test('T10: the Episode plays with its Timeline view, so the Програвач r
   views[makeEnv.hash(S1E2)] = { percent: 25, time: 600, duration: 2400 };
   var h = boot({ views: views });
   openScreen(h);
+  assert.equal(cards(h).index(h.focused()), 1, 'the screen opens on Episode 2, where I stopped');
   h.respond({ ok: fixture('ashdi-serial.html') });
-  enter(h, 2);
+  h.key('enter');
   var data = h.calls.play[0];
   assert.equal(data.timeline.hash, h.Lampa.Utils.hash(S1E2));
   assert.equal(data.timeline.time, 600);
