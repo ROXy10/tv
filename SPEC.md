@@ -376,7 +376,7 @@ X-API-Key: <sha256hex(ANIHUB_SALT + '_' + YYYY-MM-DD за UTC)>
   - `studio` — нормалізована назва Студії: без дужок у кінці («DniproFilm (1-20)» → «dniprofilm»), нижній регістр, лише літери й цифри. Для AniHub — `studio_slug` (§4.6).
   - У меню «Озвучка» пункт отримує `selected: true`: спершу збіг Озвучки (studio + player), потім лише Студії. `source` у збігу не враховується; збіг Студій між uakino і AniHub — «як вийде».
   - Автоматично не обирається: `Lampa.Select` лише ставить фокус на перший `.selected` пункт.
-  - Чисті функції в `core.js`: `choiceKey(card)`, `readChoices(raw)` (об'єкт, JSON-рядок або сміття → об'єкт), `saveChoice(choices, key, value)` (новий об'єкт, вхід не змінюється: `Storage.get` віддає об'єкт із кешу за посиланням), `pickVoice(voices, choice)` → індекс або −1.
+  - Чисті функції в `core.js`: `choiceKey(card)`, `readChoices(raw)` (об'єкт, JSON-рядок або сміття → об'єкт), `saveChoice(choices, key, value)` (новий об'єкт, вхід не змінюється: `Storage.get` віддає об'єкт із кешу за посиланням), `pickVoice(voices, choice)` → індекс або −1, `orderSources(ids, choice)` → доступні Джерела, збережене першим (§3).
 - **Заголовок меню:** `<Джерело> — <рівень>`, наприклад «AniHub — Озвучка».
 - **Прогрес у меню Серій:** на кожному пункті смужка `Lampa.Timeline` (§4.8). Готового помічника для `Select` у ядрі немає: пункт несе `timeline` (`Timeline.view(hash)`), а `onDraw` меню додає до нього `Lampa.Timeline.render(timeline)`. Під час перегляду `Timeline.update` оновлює смужку за `data-hash`.
 
@@ -735,6 +735,7 @@ SPEC.md  GLOSSARY.md  docs/adr/
 | Фільмова Картка з кількома Серіями (задача 06) | hash фільму (`original_title`) для всіх: формула ядра для фільму Серій не має |
 | `Timeline.link` (задача 06) | не передаємо: для OVA з `season: 1` вказав би на перший сезон; збіг із Lampa дає hash |
 | Коли саме пишеться вибір (задача 06) | після успішного `resolve`, перед `Player.play`; Серія, що не відкрилась, нічого не пише |
+| Збережене Джерело (задача 09) | лише переставляє доступні Джерела (`orderSources`): набір дає правило за `isAnime` і `uak_anihub`, тож збережений AniHub для не-аніме або при вимкненому `uak_anihub` відпадає сам |
 | `User-Agent` для fenix (задача 08) | власного не ставимо: сторінка Плеєра й API йдуть через один `request` з типовим UA клієнта, тож токен збігається; media-токен від UA не залежить |
 | Номер і edition Серії для API fenix (задача 08) | з `FENIX_PLAYLIST.episodes[0]` сторінки `vod_url`, а не з `episode_number` AniHub: slug і нумерація fenix свої |
 | Озвучка fenix без токенів або без `hls_master_url` (задача 08) | «посилання на відео не знайдено»; 429 сторінки чи API — Noty fenix |
