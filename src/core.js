@@ -424,6 +424,14 @@ var UAKCore = (function () {
     return v.original ? v.name + ' · оригінал / субтитри' : v.name;
   }
 
+  // --- Series screen (§4.7) ---
+
+  /** "Сезон N • Студія" under an Episode card; the "(1-6)" range of a uakino Voice name is dropped. */
+  function episodeMeta(title, voice) {
+    var studio = String(voice.name || '').replace(/\s*\([^)]*\)\s*$/, '');
+    return LEVEL.season + ' ' + ((title && title.season) || 1) + ' • ' + studio;
+  }
+
   // --- saved Card choice: uak_choices = { '<movie|tv>_<id>': { source, studio, player, t } } ---
 
   var CHOICES_MAX = 200;
@@ -803,6 +811,7 @@ var UAKCore = (function () {
     otherPlayers: otherPlayers,
     orderVoices: orderVoices,
     voiceLabel: voiceLabel,
+    episodeMeta: episodeMeta,
     choiceKey: choiceKey,
     readChoices: readChoices,
     saveChoice: saveChoice,

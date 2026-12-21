@@ -504,10 +504,14 @@
       });
     }
 
-    function openTitle(ctx, title) {
+    // tabs: the Titles the Series screen offers (Seasons, a Franchise); a serial Card never reaches the Voice menu.
+    function openTitle(ctx, title, tabs) {
       runTask(ctx.menu, function (ok, err) { ctx.source.open(title, ok, err); }, function (voices) {
         ctx.title = title;
         voices = core.orderVoices(voices);
+        if (core.cardKind(ctx.card) === 'serial') {
+          return openScreen({ card: ctx.card, source: ctx.source, tabs: tabs || [title], title: title, voices: voices });
+        }
         // As the first visible level a lone Voice still shows: it carries the Source switch (A2).
         if (voices.length === 1 && !ctx.menu.switchNext()) return chooseVoice(ctx, voices[0]);
         // Highlight only: Select focuses the first .selected item, the user still picks.
@@ -536,7 +540,9 @@
           noty(core.errorText({ code: 'notfound' }));
           return ctx.menu.reshow(true);
         }
-        if (auto) return openTitle(ctx, auto);
+        if (auto) return openTitle(ctx, auto, titles);
+        // Seasons and a Franchise are tabs; a Тайтл level is an ambiguous search and stays a menu.
+        if (core.cardKind(card) === 'serial' && level !== core.LEVEL.title) return openTitle(ctx, titles[0], titles);
         ctx.menu.push({
           name: level || core.LEVEL.title,
           items: titles.map(function (t) { return { title: core.escapeHtml(t.label || core.titleLabel(t)), item: t }; }),
@@ -548,6 +554,81 @@
     function openCard(card) {
       card = card || {};
       openSource(card, cardSources(card), returnController());
+    }
+
+    // --- Series screen (Екран Серій, §4.7): a Lampa activity for serial Cards ---
+
+    var SCREEN = 'uak_series';
+    // Lampa stores the activity object as JSON, so the live data stays here, keyed by uak_screen.
+    var screens = {};
+    var screenSeq = 0;
+
+    /** data = { card, source, tabs: [Title], title, voices: [Voice] in menu order }. */
+    function openScreen(data) {
+      screenSeq++;
+      screens[screenSeq] = data;
+      delete screens[screenSeq - 10];
+      Lampa.Activity.push({ url: '', title: core.cardNames(data.card)[0], component: SCREEN, card: data.card, uak_screen: screenSeq });
+    }
+
+    /** Lampa component (create/start/render/destroy); one grid of Episode cards of the current Voice. */
+    function SeriesScreen(object) {
+      var $ = env.$ || env.jQuery;
+      var data = screens[object.uak_screen];
+      var html = $('<div class="uak-series"></div>');
+      var grid = $('<div class="uak-series__grid"></div>');
+      var last = null;
+
+      function draw(ctx, voice) {
+        grid.empty();
+        last = null;
+        var meta = core.episodeMeta(ctx.title, voice);
+        voice.episodes.forEach(function (ep) {
+          var el = $('<div class="uak-ep selector"><div class="uak-ep__img"></div><div class="uak-ep__num"></div>' +
+            '<div class="uak-ep__body"><div class="uak-ep__name"></div><div class="uak-ep__meta"></div></div></div>');
+          el.find('.uak-ep__num').text(ep.n);
+          el.find('.uak-ep__name').text(ep.title);
+          el.find('.uak-ep__meta').text(meta);
+          el.on('hover:focus', function () { last = el[0]; });
+          // A failure leaves the Noty; Loading.stop returns to this controller, so focus stays on the card.
+          el.on('hover:enter', function () { playEpisode(ctx, voice, ep); });
+          grid.append(el);
+        });
+      }
+
+      // Arrows past the screen edge go where Lampa sends them from any content.
+      function move(dir, edge) {
+        if (env.Navigator.canmove(dir)) env.Navigator.move(dir);
+        else if (edge) Lampa.Controller.toggle(edge);
+      }
+
+      this.create = function () {
+        // Restored after a restart, the screen has no data and stays empty.
+        if (!data) return;
+        var ctx = { card: data.card, source: data.source, title: data.title, menu: { reshow: function () {} } };
+        html.append(grid);
+        draw(ctx, data.voices[Math.max(0, core.pickVoice(data.voices, savedChoice(data.card)))]);
+      };
+
+      this.start = function () {
+        Lampa.Controller.add('content', {
+          toggle: function () {
+            Lampa.Controller.collectionSet(html);
+            Lampa.Controller.collectionFocus(last, html);
+          },
+          left: function () { move('left', 'menu'); },
+          right: function () { move('right'); },
+          up: function () { move('up', 'head'); },
+          down: function () { move('down'); },
+          back: function () { Lampa.Activity.backward(); }
+        });
+        Lampa.Controller.toggle('content');
+      };
+
+      this.pause = function () {};
+      this.stop = function () {};
+      this.render = function (js) { return js ? html[0] : html; };
+      this.destroy = function () { html.remove(); };
     }
 
     // --- init ---
@@ -588,6 +669,7 @@
 
     function init() {
       addSettings();
+      Lampa.Component.add(SCREEN, SeriesScreen);
       Lampa.Listener.follow('full', addButton);
     }
 
