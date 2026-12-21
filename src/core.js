@@ -81,6 +81,253 @@ var UAKCore = (function () {
     return null;
   }
 
+  // --- util ---
+
+  function doc(html) {
+    return new DOMParser().parseFromString(html, 'text/html');
+  }
+
+  function toArray(list) {
+    return Array.prototype.slice.call(list || []);
+  }
+
+  function text(el) {
+    return el ? String(el.textContent).replace(/\s+/g, ' ').trim() : '';
+  }
+
+  /** Protocol-relative //host/... becomes https://host/... */
+  function abs(url) {
+    url = String(url || '').trim();
+    return url.indexOf('//') === 0 ? 'https:' + url : url;
+  }
+
+  // --- uakino: search ---
+
+  function seasonOf(title) {
+    var m = /(\d+)\s*сезон/i.exec(title);
+    return m ? parseInt(m[1], 10) : null;
+  }
+
+  function yearOf(item) {
+    var rows = toArray(item.querySelectorAll('.movie-desk-item'));
+    for (var i = 0; i < rows.length; i++) {
+      if (text(rows[i].querySelector('.fi-label')) !== 'Рік виходу:') continue;
+      var y = parseInt(text(rows[i].querySelector('.deck-value a')), 10);
+      return isNaN(y) ? null : y;
+    }
+    return null;
+  }
+
+  /** Search page → { items: [Title], count: result cards on the page, news included }. */
+  function parseSearch(html, kind) {
+    var cards = toArray(doc(html).querySelectorAll('div.movie-item.short-item'));
+    var items = [];
+    for (var i = 0; i < cards.length; i++) {
+      var link = cards[i].querySelector('a.movie-title[href]');
+      if (!link) continue;
+      var url = link.getAttribute('href');
+      if (/\/(news|franchise)\//.test(url)) continue;
+      var m = /\/(\d+)[^\/]*$/.exec(url);
+      if (!m) continue;
+      var title = text(cards[i].querySelector('.movie-desc .deck-title')) || text(link);
+      items.push({
+        source: 'uakino',
+        id: parseInt(m[1], 10),
+        title: title,
+        year: yearOf(cards[i]),
+        season: seasonOf(title),
+        kind: kind,
+        url: url
+      });
+    }
+    return { items: items, count: cards.length };
+  }
+
+  // --- matching (§4.3) ---
+
+  var HOMOGLYPHS = { a: 'а', c: 'с', e: 'е', i: 'і', o: 'о', p: 'р', x: 'х', y: 'у' };
+  var CYRILLIC = /[Ѐ-ӿ]/;
+  var NOT_ALNUM = /[^0-9a-zÀ-ɏЀ-ӿ]/g;
+
+  function norm(s) {
+    var words = String(s || '').toLowerCase()
+      .replace(/ё/g, 'е')
+      .replace(/\(?\s*\d+\s*сезон\s*\)?/g, ' ')
+      .split(/\s+/);
+    for (var i = 0; i < words.length; i++) {
+      if (CYRILLIC.test(words[i])) {
+        words[i] = words[i].replace(/[aceiopxy]/g, function (ch) { return HOMOGLYPHS[ch]; });
+      }
+    }
+    return words.join('').replace(NOT_ALNUM, '');
+  }
+
+  function cardKind(card) {
+    return card && (card.first_air_date || (card.name && !card.title)) ? 'serial' : 'movie';
+  }
+
+  function cardNames(card) {
+    card = card || {};
+    return [card.title || card.name || '', card.original_title || card.original_name || ''];
+  }
+
+  function cardYear(card) {
+    var y = parseInt(String((card && (card.release_date || card.first_air_date)) || '').slice(0, 4), 10);
+    return isNaN(y) ? null : y;
+  }
+
+  function nameScore(variant, names) {
+    var best = 0;
+    for (var i = 0; i < names.length; i++) {
+      if (!names[i] || !variant) continue;
+      if (variant === names[i]) return 3;
+      if (variant.indexOf(names[i]) !== -1 || names[i].indexOf(variant) !== -1) best = 1;
+    }
+    return best;
+  }
+
+  function yearScore(year, cardY) {
+    if (!year || !cardY) return 0;
+    var d = Math.abs(year - cardY);
+    return d === 0 ? 2 : d === 1 ? 1 : -1;
+  }
+
+  /** Points of a Title against the Card, best " / " variant of its name. */
+  function scoreTitle(title, card) {
+    var names = cardNames(card).map(norm);
+    var variants = String(title.title || '').split(' / ');
+    var best = 0;
+    for (var i = 0; i < variants.length; i++) best = Math.max(best, nameScore(norm(variants[i]), names));
+    return best + yearScore(title.year, cardYear(card));
+  }
+
+  var MENU_MAX = 20;
+
+  /** Film ranking → { titles: top 20 by score, auto: Title when ≥ 5 points and ahead of the second, else null }. */
+  function matchFilms(items, card) {
+    var scored = items.map(function (t, i) { return { t: t, s: scoreTitle(t, card), i: i }; });
+    scored.sort(function (a, b) { return b.s - a.s || a.i - b.i; });
+    var top = scored[0];
+    var auto = top && top.s >= 5 && (!scored[1] || scored[1].s < top.s) ? top.t : null;
+    return { titles: scored.slice(0, MENU_MAX).map(function (x) { return x.t; }), auto: auto };
+  }
+
+  function titleLabel(t) {
+    return t.year ? t.title + ' (' + t.year + ')' : t.title;
+  }
+
+  function mergeTitles(a, b) {
+    var seen = {};
+    return a.concat(b).filter(function (t) {
+      if (seen[t.url]) return false;
+      seen[t.url] = true;
+      return true;
+    });
+  }
+
+  // --- uakino: playlist (§4.4) ---
+
+  function studioKey(name) {
+    return norm(String(name || '').replace(/\s*\([^)]*\)\s*$/, ''));
+  }
+
+  function isOriginal(name) {
+    return /субтитри|оригінал/i.test(name);
+  }
+
+  function playerOf(url) {
+    return /^https?:\/\/(www\.)?ashdi\.vip\//.test(url) ? 'ashdi' : '';
+  }
+
+  function voice(name, episodes) {
+    return { name: name, studio: studioKey(name), player: 'ashdi', original: isOriginal(name), episodes: episodes };
+  }
+
+  // Film: .playlists-lists is empty, every li[data-file] is its own Voice.
+  function filmVoices(root) {
+    var lis = toArray(root.querySelectorAll('.playlists-videos li[data-file]'));
+    var out = [];
+    for (var i = 0; i < lis.length; i++) {
+      var file = abs(lis[i].getAttribute('data-file'));
+      if (!playerOf(file)) continue;
+      var name = text(lis[i]) || lis[i].getAttribute('data-voice') || '';
+      out.push(voice(name, [{ n: 1, title: name, file: file }]));
+    }
+    return out;
+  }
+
+  /** playlists.php body → [Voice] with Episode.file instead of resolve; null when there is no playlist. */
+  function parsePlaylist(body) {
+    var data;
+    try {
+      data = JSON.parse(body);
+    } catch (e) {
+      return null;
+    }
+    if (!data || data.success !== true || !data.response) return null;
+    var root = doc(data.response);
+    // Serial layout (Voices in .playlists-lists) belongs to the serial flow.
+    if (root.querySelector('.playlists-lists li[data-id]')) return null;
+    var voices = filmVoices(root);
+    return voices.length ? voices : null;
+  }
+
+  // --- players (§4.8) ---
+
+  /** "[1080p]u1,[720p]u2" → { url: highest, quality: map }; a plain URL → { url }. */
+  function quality(file) {
+    if (file.charAt(0) !== '[') return { url: file };
+    var map = {};
+    var best = null;
+    var re = /\[([^\]]+)\]([^,\[]+)/g;
+    var m;
+    while ((m = re.exec(file))) {
+      var url = m[2].trim();
+      var label = m[1].trim();
+      map[label] = url;
+      if (!best || (parseInt(label, 10) || 0) > (parseInt(best, 10) || 0)) best = label;
+    }
+    return best ? { url: map[best], quality: map } : { url: file };
+  }
+
+  /** ashdi page → { url, quality? }, { encoded: true } for "#2…", or null when there is no file (geo stub). */
+  function extractAshdiFile(html) {
+    var m = /(?:^|[^\w$])file\s*:\s*['"]([^'"]+)['"]/.exec(html);
+    if (!m) return null;
+    if (m[1].indexOf('#2') === 0) return { encoded: true };
+    return quality(m[1]);
+  }
+
+  // --- host and messages ---
+
+  /** uak_host value → "https://host" without trailing slash; empty or unset → default. */
+  function hostOf(value) {
+    var v = String(value || '').trim();
+    if (!v || v === 'undefined') return DEFAULT_HOST;
+    if (!/^https?:\/\//.test(v)) v = 'https://' + v;
+    return v.replace(/\/+$/, '');
+  }
+
+  function rewriteHost(url, host) {
+    return String(url).replace(/^https?:\/\/(?:[a-z0-9-]+\.)*uakino\.[a-z]+(?=[\/?#]|$)/i, host);
+  }
+
+  var CODE_TEXT = {
+    notfound: 'нічого не знайдено',
+    playlist: 'плейлист не отримано',
+    nofile: 'посилання на відео не знайдено',
+    encoded: 'посилання закодоване (#2) — потрібен декодер'
+  };
+
+  /** Noty text (without the "UAKino:" prefix) for an error { code } or { status, site }. */
+  function errorText(e) {
+    e = e || {};
+    if (e.code && CODE_TEXT[e.code]) return CODE_TEXT[e.code];
+    if (e.status === 403 && e.site === 'uakino') return 'сайт заблокував запит (Cloudflare)';
+    if (e.status > 0) return 'сторінка / плеєр не відкрився (HTTP ' + e.status + ')';
+    return 'сторінка / плеєр не відкрився';
+  }
+
   var api = {
     DEFAULT_HOST: DEFAULT_HOST,
     REQUEST_TIMEOUT: REQUEST_TIMEOUT,
@@ -88,7 +335,23 @@ var UAKCore = (function () {
     ERR_TOO_LARGE: ERR_TOO_LARGE,
     buildRequest: buildRequest,
     classifyError: classifyError,
-    bodyError: bodyError
+    bodyError: bodyError,
+    abs: abs,
+    parseSearch: parseSearch,
+    norm: norm,
+    cardKind: cardKind,
+    cardNames: cardNames,
+    scoreTitle: scoreTitle,
+    matchFilms: matchFilms,
+    titleLabel: titleLabel,
+    mergeTitles: mergeTitles,
+    studioKey: studioKey,
+    parsePlaylist: parsePlaylist,
+    quality: quality,
+    extractAshdiFile: extractAshdiFile,
+    hostOf: hostOf,
+    rewriteHost: rewriteHost,
+    errorText: errorText
   };
   return api;
 })();
