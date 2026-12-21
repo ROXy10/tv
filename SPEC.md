@@ -114,13 +114,15 @@ init        — Listener('full', complite) → кнопка
 **Інтерфейс Джерела.** Обидва Джерела віддають однакову структуру, тож меню й плеєр від Джерела не залежать:
 ```js
 var SOURCES = {
-  uakino: { name: 'UAKino', search: function (card, ok, err) {}, open: function (title, ok, err) {} },
-  anihub: { name: 'AniHub', search: function (card, ok, err) {}, open: function (title, ok, err) {} }
+  uakino: { id: 'uakino', name: 'UAKino', search: function (card, ok, err) {}, open: function (title, ok, err) {} },
+  anihub: { id: 'anihub', name: 'AniHub', search: function (card, ok, err) {}, open: function (title, ok, err) {} }
 };
-// search → ok([Title], auto, level?); Title = { source, id, title, year, season, kind, url?, label? }
+// id — ключ у SOURCES, він же `source` у збереженому виборі (§4.7)
+// search → ok([Title], auto, level?); Title = { source, id, title, year, season, kind, url?, label?, progressName? }
 //   [Title] — у порядку меню; auto — Тайтл для автовибору (§4.3, §4.5) або null; [] — нічого не знайдено
 //   level — назва рівня меню ('Сезон' для Сезонів uakino), за замовчуванням 'Тайтл'
 //   label — текст пункту меню («Сезон 3 (2012)»), за замовчуванням «Назва (рік)»
+//   progressName — назва для hash прогресу замість назви Картки (Тайтл AniHub, що не є Сезоном, §4.8)
 // open   → ok([Voice]); Voice (= Озвучка) = { name, studio, player, original (bool), episodes: [Episode] }
 //   name — як на сайті ("DniproFilm (1-20)"); studio — нормалізована назва Студії (§4.7)
 // Episode = { n, title, resolve: function (ok, err) }   // resolve → { url, quality? }
@@ -339,14 +341,15 @@ X-API-Key: <sha256hex(ANIHUB_SALT + '_' + YYYY-MM-DD за UTC)>
 - **Перший видимий рівень** для аніме починається з пункту **«→ Шукати на <інше Джерело>»**. Він запускає `search` іншого Джерела з тією самою Карткою і **замінює** стек меню, а не додає рівень: «Назад» з першого рівня нового Джерела веде на Екран Картки.
 - **Порядок Озвучок:** спершу українські, потім `original` з позначкою «· оригінал / субтитри». Субтитри як доріжки в Програвач у v1 не передаються (див. v1.2).
 - **Збережений вибір Картки.**
-  - Один ключ `uak_choices` = `{ '<movie|tv>_<card.id>': { source, studio, player, t } }`. Тип у ключі, бо TMDB id фільму й серіалу перетинаються. Понад 200 записів — витискається найстаріший за `t` (LRU).
-  - Записується **лише на старті відтворення**: перемикання Джерела без перегляду нічого не змінює.
-  - `source` визначає Джерело за замовчуванням (§3).
+  - Один ключ `uak_choices` = `{ '<movie|tv>_<card.id>': { source, studio, player, t } }`. Тип у ключі, бо TMDB id фільму й серіалу перетинаються; `tv` — коли Картка серіальна (`first_air_date` або `name` без `title`, як `cardKind`). Понад 200 записів — витискається найстаріший за `t` (LRU). `t` — `Date` у мс.
+  - Записується **лише на старті відтворення** (перед `Lampa.Player.play`, після успішного `resolve`): перемикання Джерела без перегляду й Серія, що не відкрилась, нічого не змінюють.
+  - `source` — `id` Джерела (§3); визначає Джерело за замовчуванням (§3).
   - `studio` — нормалізована назва Студії: без дужок у кінці («DniproFilm (1-20)» → «dniprofilm»), нижній регістр, лише літери й цифри. Для AniHub — `studio_slug` (§4.6).
   - У меню «Озвучка» пункт отримує `selected: true`: спершу збіг Озвучки (studio + player), потім лише Студії. `source` у збігу не враховується; збіг Студій між uakino і AniHub — «як вийде».
-  - Автоматично не обирається.
+  - Автоматично не обирається: `Lampa.Select` лише ставить фокус на перший `.selected` пункт.
+  - Чисті функції в `core.js`: `choiceKey(card)`, `readChoices(raw)` (об'єкт, JSON-рядок або сміття → об'єкт), `saveChoice(choices, key, value)` (новий об'єкт, вхід не змінюється: `Storage.get` віддає об'єкт із кешу за посиланням), `pickVoice(voices, choice)` → індекс або −1.
 - **Заголовок меню:** `<Джерело> — <рівень>`, наприклад «AniHub — Озвучка».
-- **Прогрес у меню Серій:** на кожному пункті смужка `Lampa.Timeline` (§4.8).
+- **Прогрес у меню Серій:** на кожному пункті смужка `Lampa.Timeline` (§4.8). Готового помічника для `Select` у ядрі немає: пункт несе `timeline` (`Timeline.view(hash)`), а `onDraw` меню додає до нього `Lampa.Timeline.render(timeline)`. Під час перегляду `Timeline.update` оновлює смужку за `data-hash`.
 
 ### 4.8. Відтворення (`play`)
 
@@ -387,9 +390,12 @@ Lampa.Player.playlist(items);
     ? [season, season > 10 ? ':' : '', episode, name].join('')
     : card.original_title);
   ```
-  - Сезон: `season` — номер Сезону з Джерела, `name = card.original_name || card.original_title`.
-  - Тайтл AniHub, що не є Сезоном (OVA, спешл, фільм Франшизи): та сама формула, але `name` = `title_original` цього Тайтлу, а `season` = 1. Так OVA не перезаписує прогрес першого сезону.
-  - Фільм: лише `card.original_title`.
+  - Сезон: `season` — номер Сезону з Джерела (Тайтл без номера — 1), `episode` — `n` Серії, `name = card.original_name || card.original_title`.
+  - Тайтл AniHub, що не є Сезоном (OVA, спешл, фільм Франшизи): та сама формула, але `name` = `title_original` цього Тайтлу, а `season` = 1. Так OVA не перезаписує прогрес першого сезону. Джерело кладе `title_original` у `Title.progressName`, а `season: 1` — у `Title.season`.
+  - Фільм (Картка не серіальна, `cardKind`): лише `card.original_title`, для всіх Серій Озвучки.
+  - У `core.js`: `progressOf(card, title, ep)` → `{ season, episode, name }` або `{ name }` для фільму; `progressHash(p, hash)` застосовує формулу. `hash` — `Lampa.Utils.hash` (плагін передає його, щоб hash був саме ядра); без нього — порт `lampaHash` з тим самим алгоритмом (Java `String.hashCode`, `Math.abs`, рядок; порожній рядок → 0).
+  - `timeline` отримують і `play()`, і кожен пункт плейлиста: Програвач бере з нього позицію для продовження й викликає `handler` для збереження.
+  - Другий аргумент `Timeline.view` (`Timeline.link`, з `6407a18`) не передаємо: він прив'язує прогрес до Картки + сезону + Серії, тож для OVA з `season: 1` вказав би на перший сезон, а як ядро ним шукає, не перевірено. Збіг із позначками Lampa дає вже сам hash.
   - Без `':'` сезон 11 серія 2 і сезон 1 серія 12 дають однаковий hash.
   - Озвучки й Джерела в hash немає, тож прогрес переживає їхню зміну. Збіг сезонів між Джерелами працює за принципом «як вийде»: номер сезону uakino проти `season_number` AniHub.
 - **Якість.** ashdi і fenix віддають HLS-master із кількома якостями всередині, тож `quality` потрібна лише для формату з дужками.
@@ -541,9 +547,9 @@ SPEC.md  GLOSSARY.md  docs/adr/
 - `extractAshdiFile`, `quality`, `parseFenixPage`, `fenixStreamUrl`;
 - `sha256hex`: вектори NIST + ключ AniHub для фіксованої дати;
 - `isAnime`: «Атака титанів» → так, «Аркейн» → ні, «Шрек» → ні;
-- `progressHash`: сезон 11 серія 2 ≠ сезон 1 серія 12; збіг із формулою ядра Lampa; OVA AniHub ≠ сезон 1;
+- `progressHash`: сезон 11 серія 2 ≠ сезон 1 серія 12; збіг із формулою ядра Lampa; OVA AniHub ≠ сезон 1; `progressOf`: фільм — лише `original_title`, `progressName` замінює назву Картки;
 - `studioKey`: «DniproFilm (1-20)» = «DniproFilm (1-8)»;
-- `choices` (LRU): ключі `movie_N` і `tv_N` не перетинаються, 201-й запис витискає найстаріший.
+- `choices` (LRU): ключі `movie_N` і `tv_N` не перетинаються, 201-й запис витискає найстаріший; `pickVoice`: Озвучка, потім Студія, інакше −1.
 
 ### 8.4. Робота через браузер (Claude Code + Claude in Chrome)
 Дослідження, збір фікстур і наскрізну перевірку в dev Claude Code виконує сам, через розширення Claude in Chrome. Сесію запускають з `claude --chrome` або вмикають командою `/chrome`. Браузер — звичайний профіль Chrome, тож Cloudflare пропускає його як живого користувача.
@@ -682,3 +688,8 @@ SPEC.md  GLOSSARY.md  docs/adr/
 | Розмір dist | ≤ 60 КБ без мінімізації, бо 30 КБ не вміщує AniHub/fenix/sha256 |
 | Назва рівня Тайтлів (задача 05) | `search` віддає її третім аргументом (`'Сезон'` / `'Тайтл'`), пункт — з `Title.label`: меню не знає про Джерело |
 | Рік відкинув усі Сезони (задача 05) | меню «Тайтл» з усіх результатів, як для фільму, а не «нічого не знайдено» |
+| Hash прогресу в коді (задача 06) | чистий `progressHash(p, hash)` з явними `season`/`episode`/`name`; плагін передає `Lampa.Utils.hash`, у `core.js` — порт для тестів |
+| Прогрес Тайтлу AniHub, що не є Сезоном (задача 06) | Джерело задає `Title.season = 1` і `Title.progressName = title_original`; меню й Програвач про Джерело не знають |
+| Фільмова Картка з кількома Серіями (задача 06) | hash фільму (`original_title`) для всіх: формула ядра для фільму Серій не має |
+| `Timeline.link` (задача 06) | не передаємо: для OVA з `season: 1` вказав би на перший сезон; збіг із Lampa дає hash |
+| Коли саме пишеться вибір (задача 06) | після успішного `resolve`, перед `Player.play`; Серія, що не відкрилась, нічого не пише |
