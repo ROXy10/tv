@@ -1,0 +1,214 @@
+'use strict';
+var test = require('node:test');
+var assert = require('node:assert/strict');
+var create = require('../src/plugin.js');
+var makeEnv = require('./helpers/fake-lampa.js');
+
+function boot(opts) {
+  var h = makeEnv(opts);
+  h.plugin = create(h.env);
+  h.plugin.start();
+  return h;
+}
+
+function param(h, name) {
+  return h.calls.params.filter(function (p) { return p.param.name === name; })[0];
+}
+
+test('settings component UAKino Lite has uak_host, uak_anihub, uak_debug', function () {
+  var h = boot();
+  assert.equal(h.calls.components.length, 1);
+  assert.equal(h.calls.components[0].component, 'uak');
+  assert.equal(h.calls.components[0].name, 'UAKino Lite');
+
+  var host = param(h, 'uak_host');
+  assert.equal(host.component, 'uak');
+  assert.equal(host.param.type, 'input');
+  assert.equal(host.param.values, '');
+  assert.equal(host.param.default, 'https://uakino.best');
+  assert.equal(host.param.placeholder, 'https://uakino.best');
+
+  assert.deepEqual([param(h, 'uak_anihub').param.type, param(h, 'uak_anihub').param.default], ['trigger', true]);
+  assert.deepEqual([param(h, 'uak_debug').param.type, param(h, 'uak_debug').param.default], ['trigger', false]);
+});
+
+test('plugin loaded before app ready initialises on the app ready event', function () {
+  var h = boot({ appready: false });
+  assert.equal(h.calls.components.length, 0);
+  h.Lampa.Listener.send('app', { type: 'start' });
+  assert.equal(h.calls.components.length, 0);
+  h.Lampa.Listener.send('app', { type: 'ready' });
+  assert.equal(h.calls.components.length, 1);
+});
+
+test('UAKino button goes right after .view--torrent on complite', function () {
+  var h = boot();
+  var root = h.cardRoot();
+  h.openCard(root);
+  var btn = root.find('.view--uak');
+  assert.equal(btn.length, 1);
+  assert.ok(btn.hasClass('full-start__button'));
+  assert.ok(btn.hasClass('selector'));
+  assert.equal(btn.text(), 'UAKino');
+  assert.ok(btn.prev().hasClass('view--torrent'));
+});
+
+test('button is added once per Card screen, also when re-opened (T15)', function () {
+  var h = boot();
+  var root = h.cardRoot();
+  h.openCard(root);
+  h.openCard(root);
+  assert.equal(root.find('.view--uak').length, 1);
+  var again = h.cardRoot();
+  h.openCard(again);
+  assert.equal(again.find('.view--uak').length, 1);
+});
+
+test('plugin loaded twice still adds one button', function () {
+  var h = boot();
+  var other = create(h.env);
+  other.start();
+  var root = h.cardRoot();
+  h.openCard(root);
+  assert.equal(root.find('.view--uak').length, 1);
+});
+
+test('button ignores full events other than complite', function () {
+  var h = boot();
+  var root = h.cardRoot();
+  h.openCard(root, null, 'start');
+  h.openCard(root, null, 'build');
+  assert.equal(root.find('.view--uak').length, 0);
+});
+
+test('without .view--torrent the button goes into .full-start-new__buttons', function () {
+  var h = boot();
+  var root = h.cardRoot('<div><div class="full-start-new__buttons"><div class="button--play"></div></div></div>');
+  h.openCard(root);
+  assert.equal(root.find('.full-start-new__buttons > .view--uak').length, 1);
+});
+
+test('legacy layout falls back to .full-start__buttons', function () {
+  var h = boot();
+  var root = h.cardRoot('<div><div class="full-start__buttons"></div></div>');
+  h.openCard(root);
+  assert.equal(root.find('.full-start__buttons > .view--uak').length, 1);
+});
+
+test('a broken full event does not throw into Lampa listeners', function () {
+  var h = boot();
+  assert.doesNotThrow(function () {
+    h.Lampa.Listener.send('full', { type: 'complite', data: {} });
+  });
+});
+
+var NEED_ANDROID = 'UAKino: потрібен Android-застосунок Lampa';
+
+function press(h, movie) {
+  var root = h.cardRoot();
+  h.openCard(root, movie);
+  root.find('.view--uak').trigger('hover:enter');
+  return root;
+}
+
+test('without Android and dev proxy every press shows the Android Noty', function () {
+  var h = boot({ platform: 'browser' });
+  var root = press(h);
+  root.find('.view--uak').trigger('hover:enter');
+  assert.deepEqual(h.calls.noty, [NEED_ANDROID, NEED_ANDROID]);
+});
+
+test('Android platform without AndroidJS counts as unsupported', function () {
+  var h = boot({ platform: 'android', androidJS: false });
+  press(h);
+  assert.deepEqual(h.calls.noty, [NEED_ANDROID]);
+});
+
+test('Android with AndroidJS opens the Card without the Noty', function () {
+  var h = boot({ platform: 'android' });
+  press(h);
+  assert.deepEqual(h.calls.noty, []);
+});
+
+test('web Lampa with uak_dev_proxy set opens the Card without the Noty', function () {
+  var h = boot({ platform: 'browser', store: { uak_dev_proxy: 'http://127.0.0.1:8787/' } });
+  press(h);
+  assert.deepEqual(h.calls.noty, []);
+});
+
+test('uak_debug off: nothing goes to console', function () {
+  var h = boot();
+  press(h);
+  assert.deepEqual(h.calls.log, []);
+});
+
+test('uak_debug on: logs go to console with the UAK: prefix', function () {
+  var h = boot({ store: { uak_debug: true } });
+  press(h, { id: 42, title: 'Дюна' });
+  assert.ok(h.calls.log.length > 0);
+  h.calls.log.forEach(function (args) { assert.equal(args[0], 'UAK:'); });
+  assert.ok(h.calls.log.some(function (args) { return args.indexOf(42) !== -1; }), 'press logs the Card id');
+});
+
+function capture(h, url, opts) {
+  var out = { ok: [], err: [] };
+  h.plugin.request(url, opts || {}, function (b) { out.ok.push(b); }, function (e) { out.err.push(e); });
+  return out;
+}
+
+test('request on Android goes through native() with headers and a 20 s timeout', function () {
+  var h = boot({ platform: 'android' });
+  h.respond({ ok: '<html>ok</html>' });
+  var out = capture(h, 'https://uakino.best/index.php?do=search', { post: 'story=x', origin: 'https://uakino.best' });
+  assert.deepEqual(out, { ok: ['<html>ok</html>'], err: [] });
+  assert.deepEqual(h.calls.net, [{
+    method: 'native',
+    url: 'https://uakino.best/index.php?do=search',
+    post: 'story=x',
+    params: {
+      dataType: 'text',
+      timeout: 20000,
+      headers: { 'Origin': 'https://uakino.best', 'Content-Type': 'application/x-www-form-urlencoded' }
+    }
+  }]);
+});
+
+test('request in web Lampa with uak_dev_proxy goes to the proxy with X-Uak-H-* headers', function () {
+  var h = boot({ platform: 'browser', store: { uak_dev_proxy: 'http://127.0.0.1:8787/' } });
+  h.respond({ ok: '{}' });
+  var out = capture(h, 'https://api.anihub.in.ua/anime?search=x', { referer: 'https://anihub.in.ua/' });
+  assert.deepEqual(out.ok, ['{}']);
+  assert.equal(h.calls.net[0].url, 'http://127.0.0.1:8787/?url=https%3A%2F%2Fapi.anihub.in.ua%2Fanime%3Fsearch%3Dx');
+  assert.deepEqual(h.calls.net[0].params.headers, { 'X-Uak-H-Referer': 'https://anihub.in.ua/' });
+  assert.equal(h.calls.net[0].post, false);
+});
+
+test('request reports "[Response too large, skipped]" as an error', function () {
+  var h = boot();
+  h.respond({ ok: '[Response too large, skipped]' });
+  var out = capture(h, 'https://h/x');
+  assert.deepEqual(out.ok, []);
+  assert.deepEqual(out.err, [{ status: -1, message: 'response too large' }]);
+});
+
+test('request normalises native and jqXHR errors to {status, message}', function () {
+  var h = boot();
+  h.respond({ err: [{ status: 403, message: 'request error: 403' }] });
+  h.respond({ err: [{ status: 0, responseText: '', statusText: 'error' }, 'timeout'] });
+  h.respond({ err: [{ responseText: 'No Native request' }] });
+  var a = capture(h, 'https://h/a');
+  var b = capture(h, 'https://h/b');
+  var c = capture(h, 'https://h/c');
+  assert.deepEqual([a.err, b.err, c.err], [
+    [{ status: 403, message: 'request error: 403' }],
+    [{ status: 0, message: 'timeout' }],
+    [{ status: 0, message: 'No Native request' }]
+  ]);
+});
+
+test('loading the plugin twice registers settings once', function () {
+  var h = boot();
+  create(h.env).start();
+  assert.equal(h.calls.components.length, 1);
+  assert.equal(h.calls.params.length, 3);
+});

@@ -135,12 +135,14 @@ function request(url, opts, ok, err) { ... }
   - `params.dataType: 'text'` — відповідь приходить сирим рядком;
   - `params.timeout: 20000` задається для кожного запиту. `net.timeout()` діє лише на наступний запит, тому його не використовуємо.
 - POST: рядок `post` надсилається як `application/x-www-form-urlencoded`, а заголовок `Content-Type` задаємо явно.
-- Помилки:
-  - native повертає `{status, message}` без тіла відповіді: 0 означає мережу або таймаут, 403, 429 тощо — код сервера;
+- Помилки. `err` отримує нормалізований `{status, message}`:
+  - native на Android повертає `{status, message}` без тіла відповіді: 0 означає мережу або таймаут, 403, 429 тощо — код сервера; `message` починається з `"request error: "`;
+  - старий APK або немає `AndroidJS`: `{responseText: "No Native request"}` **без `status`** → нормалізуємо в `status: 0`;
+  - dev-шлях (`$.ajax`): `err(jqXHR, exception)` → `status = jqXHR.status` (0 — мережа/таймаут), `message = exception`;
   - для 429 є окремий текст (§4.9).
-- Відповідь понад 2 МБ native підміняє рядком `"[Response too large, skipped]"`. Це трактуємо як помилку.
-- Скасування. `net.clear()` не перериває запит, а лише гасить його колбеки. Тому `Lampa.Loading.start(cancel)` у `cancel` робить `net.clear()` і сам викликає `Lampa.Loading.stop()`.
-- Dev-режим. Якщо в `Storage` задано `uak_dev_proxy` (без UI), запит іде на `<proxy>?url=<enc>`, а заголовки передаються в `X-Uak-H-*` (§8.2).
+- Відповідь із заголовком **`Content-Length` > 2 МіБ** native підміняє рядком `"[Response too large, skipped]"` і віддає його через **success**-колбек (chunked-відповіді приходять повністю). `request` перевіряє рядок у success і трактує його як помилку зі `status: -1`.
+- Скасування. `request` повертає свій `Lampa.Reguest` (новий на кожен запит; спільний `Lampa.Network` не чіпаємо). `net.clear()` не перериває запит, а лише гасить його колбеки. Тому `Lampa.Loading.start(cancel)` у `cancel` робить `net.clear()` і сам викликає `Lampa.Loading.stop()`.
+- Dev-режим. Якщо платформа не Android, а в `Storage` задано `uak_dev_proxy` (без UI), запит іде через `net.silent()` на `<proxy>?url=<enc>`, а заголовки передаються в `X-Uak-H-*` (§8.2).
 - Повторів у v1 немає.
 
 ### 4.2. uakino: пошук
@@ -340,8 +342,10 @@ Lampa.Player.playlist(items);
 - класи: `full-start__button selector view--uak`;
 - якщо `.view--uak` уже є, другу кнопку не додаємо;
 - вставляється після `.view--torrent`, а якщо його немає — у `.full-start-new__buttons`, а далі у `.full-start__buttons`;
+  - у поточному шаблоні (`full_start_new`) `.view--torrent` лежить у прихованому `div.hide.buttons--container`, тож окремої кнопки на екрані не видно: вона з'являється пунктом у списку «Смотреть» (назва — текст кнопки, підзаголовок — `data-subtitle`, іконка — її `<svg>`). Окрема видима кнопка буває лише у fallback `.full-start-new__buttons`; `.full-start__buttons` є тільки в старому шаблоні;
 - натискання — `hover:enter`;
-- дані Картки — `e.data.movie`.
+- дані Картки — `e.data.movie`;
+- обробник обгорнуто в `try/catch`: `Listener.send` зупиняється на першому винятку й не викликає решту слухачів.
 
 **Лоадер:** `Lampa.Loading.start(cancel)` / `Lampa.Loading.stop()`. Будь-яка гілка — успіх, помилка чи скасування — закінчується `stop()`.
 
@@ -375,6 +379,9 @@ Lampa.Player.playlist(items);
 | `uak_choices` | — (без UI) | `{}` | збережений вибір Карток, LRU 200 (§4.7) |
 
 Будь-який URL `uakino.*` у даних переписується на `uak_host`.
+
+- `uak_host` реєструється з `values: ''` і `placeholder`: без `values` рендер параметра `input` кидає `TypeError` і ламає екран налаштувань, а без `placeholder` у HTML потрапляє `placeholder="undefined"`.
+- `uak_dev_proxy` і `uak_choices` не зареєстровані через `addParam`, тож `Storage.field` для них повертає рядок `'undefined'`; читаємо їх через `Storage.get(key, default)`.
 
 ---
 
@@ -440,18 +447,22 @@ tools/dev-proxy.js           # §8.2
 SPEC.md  GLOSSARY.md  docs/adr/
 .scratch/  fixtures/site/  fixtures/fenix-js/   # у .gitignore
 ```
-Збірка: `cat src/core.js src/plugin.js > dist/uakino-lite.js` (npm-скрипт `build`). Тести запускаються через `node --test`.
+Збірка: `cat src/core.js src/plugin.js > dist/uakino-lite.js` (npm-скрипт `build`). Тести запускаються через `node --test` (`npm test`; devDependencies — `jsdom`, `jquery`, `acorn`). Тест збірки перевіряє, що `src/` і `dist/` парсяться як ES5 і що `dist/` відповідає `src/`.
+
+`core.js` додає один глобал `UAKCore`; `plugin.js` — IIFE, що бере його і стартує, лише якщо є `window.Lampa` (у Node експортує фабрику для тестів).
 
 ### 8.2. Dev-проксі
 Браузер завжди надсилає власний `Origin` і не дає підмінити `Referer` чи `User-Agent`. Через це Cloudflare uakino відповідає на пошук 403, навіть якщо CORS вимкнено.
 
 `tools/dev-proxy.js` — це Node-сервер на `127.0.0.1:8787`, без залежностей:
 - приймає `GET/POST /?url=<enc>`;
-- заголовки `X-Uak-H-<Name>` перетворює на `<Name>`;
+- відповідає на CORS-preflight `OPTIONS` (204, `Access-Control-Allow-Origin: *`, `Access-Control-Allow-Methods: GET, POST, OPTIONS`, `Access-Control-Allow-Headers` — запитані): заголовки `X-Uak-H-*` роблять кожен запит не-simple, і без цього браузер не надішле жодного;
+- заголовки `X-Uak-H-<Name>` перетворює на `<Name>`; інші заголовки браузера (його `Origin`, `Referer`, `User-Agent`) не пересилає;
 - виконує запит і повертає тіло зі статусом, додаючи `Access-Control-Allow-Origin: *`;
-- також роздає `dist/uakino-lite.js`.
+- поводиться як native: іде за редиректами, `User-Agent` за замовчуванням `Mozilla/5.0`, `Content-Length` > 2 МіБ → тіло `[Response too large, skipped]`, мережева помилка → розірване з'єднання (у браузері `status 0`);
+- також роздає `dist/uakino-lite.js` (перечитує на кожен запит).
 
-У веб-Lampa в консолі виконати `Lampa.Storage.set('uak_dev_proxy', 'http://127.0.0.1:8787/')` → розширення `http://127.0.0.1:8787/uakino-lite.js`. На TV проксі не використовується.
+Запуск: `npm run dev` (або `node tools/dev-proxy.js [port]`). У веб-Lampa в консолі виконати `Lampa.Storage.set('uak_dev_proxy', 'http://127.0.0.1:8787/')` → розширення `http://127.0.0.1:8787/uakino-lite.js`. На TV проксі не використовується.
 
 ### 8.3. Тести на фікстурах
 Обов'язкові юніт-тести `core.js`:
