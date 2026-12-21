@@ -444,12 +444,12 @@
 
     // --- flow ---
 
-    // The Programme reads time to resume and calls handler to save; Lampa's own hash so marks match the core's.
+    // The Програвач reads time to resume and calls handler to save; Lampa's own hash so marks match the core's.
     function timeline(ctx, ep) {
       return Lampa.Timeline.view(core.progressHash(core.progressOf(ctx.card, ctx.title, ep), Lampa.Utils.hash));
     }
 
-    // The Programme plays a playlist item as is, so each item carries its own title, card and timeline.
+    // The Програвач plays a playlist item as is, so each item carries its own title, card and timeline.
     function playItem(ctx, ep) {
       var card = ctx.card;
       return { title: (card.title || card.name || '') + ' — ' + ep.title, card: card, timeline: timeline(ctx, ep) };
@@ -478,7 +478,7 @@
       runTask(ctx.menu, function (ok, err) { ep.resolve(ok, err); }, function (r) {
         var data = playItem(ctx, ep);
         setStream(data, r);
-        // The external Programme sees only data.playlist (string urls), the built-in one also Player.playlist.
+        // The external Програвач sees only data.playlist (string urls), the built-in one also Player.playlist.
         var list = voice.episodes.length > 1 ? voice.episodes.map(function (e) {
           var item = playItem(ctx, e);
           if (e === ep) setStream(item, r);

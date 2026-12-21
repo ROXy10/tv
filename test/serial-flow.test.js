@@ -130,7 +130,7 @@ test('T9: the picked Episode plays with a playlist of the Voice, neighbours unre
   assert.equal(data.title, 'Ходячі мерці — Серія 2');
   var list = data.playlist;
   assert.equal(list.length, 6);
-  assert.deepEqual(h.calls.playlist, [list], 'the same list goes to Player.playlist for the built-in Programme');
+  assert.deepEqual(h.calls.playlist, [list], 'the same list goes to Player.playlist for the built-in Програвач');
   assert.equal(list[1].url, SERIAL_FILE);
   assert.equal(list[1].title, 'Ходячі мерці — Серія 2');
   assert.equal(list[0].card, TWD);
@@ -153,7 +153,7 @@ test('T9: a lazy url resolves its Episode on demand and calls back with the stre
   assert.equal(h.calls.net[h.calls.net.length - 1].url, 'https://ashdi.vip/vod/153200');
   assert.equal(item.url, 'https://ashdi.vip/next/index.m3u8');
   assert.equal(calls, 1);
-  assert.equal(h.calls.loading.length, loading, 'no loader of our own: the Programme shows its own');
+  assert.equal(h.calls.loading.length, loading, 'no loader of our own: the Програвач shows its own');
   assert.deepEqual(h.calls.noty, []);
 });
 
