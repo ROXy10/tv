@@ -59,9 +59,12 @@ function createServer(opts = {}) {
 
   return http.createServer((req, res) => {
     const url = new URL(req.url, `http://${HOST}`);
+    log(`${req.method} ${url.pathname} from ${req.headers.origin || '-'}`);
 
     if (req.method === 'OPTIONS') {
       res.writeHead(204, cors({
+        // Chrome asks this before a public page (lampa.mx) may reach 127.0.0.1.
+        'Access-Control-Allow-Private-Network': 'true',
         'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
         'Access-Control-Allow-Headers': req.headers['access-control-request-headers'] || '*',
         'Access-Control-Max-Age': '600'

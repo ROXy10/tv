@@ -64,6 +64,7 @@ test('answers the CORS preflight that X-Uak-H-* headers trigger', async function
   assert.match(res.headers.get('access-control-allow-methods'), /GET/);
   assert.match(res.headers.get('access-control-allow-methods'), /POST/);
   assert.equal(res.headers.get('access-control-allow-headers'), 'x-uak-h-origin,x-uak-h-referer');
+  assert.equal(res.headers.get('access-control-allow-private-network'), 'true');
   assert.equal(s.seen.length, 0);
 });
 
