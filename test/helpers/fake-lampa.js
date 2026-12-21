@@ -11,9 +11,17 @@ function subscribe() {
     },
     send: function (type, e) {
       (listeners[type] || []).slice().forEach(function (fn) { fn(e); });
-    }
+    },
+    remove: function (type, fn) {
+      var list = listeners[type] || [];
+      if (list.indexOf(fn) !== -1) list.splice(list.indexOf(fn), 1);
+    },
+    count: function (type) { return (listeners[type] || []).length; }
   };
 }
+
+// Stand-in for Lampa's geometric Navigator: left/right step by one, up/down by a row of GRID_COLS.
+var GRID_COLS = 4;
 
 // Lampa Utils.hash (src/utils/utils.js).
 function lampaHash(input) {
@@ -40,6 +48,14 @@ function makeEnv(opts) {
   var cancel = null;
   var focused = null;
   var activeRoot = null;
+  var controllers = {};
+  var collection = [];
+  var components = {};
+  // The Card screen is the activity below everything the plugin pushes.
+  var activities = [{ component: 'full', activity: { render: function () { return activeRoot; } } }];
+  var views = Object.assign({}, opts.views);
+  calls.activity = [];
+  calls.navigator = [];
 
   function Reguest() {
     var live = true;
@@ -60,6 +76,49 @@ function makeEnv(opts) {
     });
   }
 
+  // Core Controller.focus: hover:focus on the element, which becomes the one OK acts on.
+  function focus(el) {
+    if (!el) return;
+    focused = el;
+    $(el).trigger('hover:focus');
+  }
+
+  // Core ActivitySlide: create() → render(true) into the slide → start() with a default 'content' controller.
+  function pushActivity(object) {
+    var Comp = components[object.component];
+    var comp = new Comp(object);
+    var slide = $('<div class="activity"><div class="activity__body"></div></div>');
+    comp.create();
+    slide.find('.activity__body').append(comp.render(true));
+    $('body').append(slide);
+    object.activity = { component: comp, render: function () { return slide; } };
+    activities.push(object);
+    startActivity(object);
+  }
+
+  function startActivity(object) {
+    Lampa.Controller.add('content', { back: function () { Lampa.Activity.backward(); } });
+    Lampa.Controller.toggle('content');
+    object.activity.component.start();
+  }
+
+  function destroyActivity(object) {
+    object.activity.component.destroy();
+    object.activity.render().remove();
+  }
+
+  var Navigator = {
+    canmove: function (dir) {
+      var i = collection.indexOf(focused) + ({ left: -1, right: 1, up: -GRID_COLS, down: GRID_COLS })[dir];
+      return i >= 0 && i < collection.length;
+    },
+    move: function (dir) {
+      calls.navigator.push(dir);
+      if (Navigator.canmove(dir)) focus(collection[collection.indexOf(focused) + ({ left: -1, right: 1, up: -GRID_COLS, down: GRID_COLS })[dir]]);
+    },
+    focus: focus
+  };
+
   var Lampa = {
     Listener: subscribe(),
     Platform: { is: function (p) { return p === (opts.platform || 'android'); } },
@@ -79,16 +138,48 @@ function makeEnv(opts) {
     },
     Controller: {
       listener: subscribe(),
-      enabled: function () { return { name: controller }; },
-      toggle: function (n) { controller = n; calls.toggle.push(n); },
-      collectionFocus: function (target) {
+      enabled: function () { return { name: controller, controller: controllers[controller] }; },
+      toggle: function (n) {
+        controller = n;
+        calls.toggle.push(n);
+        if (controllers[n] && controllers[n].toggle) controllers[n].toggle();
+      },
+      add: function (n, c) { controllers[n] = c; },
+      clear: function () { collection = []; focused = null; },
+      collectionSet: function (html) { collection = $(html).find('.selector').toArray(); },
+      // Core skips an invisible target; jsdom has no layout, so every element counts as visible.
+      collectionFocus: function (target, html) {
         target = target && target.jquery ? target[0] : target;
+        if (!target && html) target = $(html).find('.selector').not('.hide')[0];
         focused = target;
         calls.focus.push(target);
-        $(target).trigger('hover:focus');
+        if (target) $(target).trigger('hover:focus');
       }
     },
-    Activity: { active: function () { return { activity: { render: function () { return activeRoot; } } }; } },
+    Component: { add: function (n, c) { components[n] = c; } },
+    Activity: {
+      push: function (object) {
+        calls.activity.push({ type: 'push', object: object });
+        pushActivity(object);
+      },
+      replace: function (r) {
+        var cur = activities.pop();
+        destroyActivity(cur);
+        var object = Object.assign({}, cur, r);
+        delete object.activity;
+        calls.activity.push({ type: 'replace', object: object });
+        pushActivity(object);
+      },
+      backward: function () {
+        calls.activity.push({ type: 'backward' });
+        if (activities.length === 1) return;
+        destroyActivity(activities.pop());
+        if (activities.length > 1) startActivity(activities[activities.length - 1]);
+        else Lampa.Controller.toggle('full_start');
+      },
+      active: function () { return activities[activities.length - 1]; }
+    },
+    Api: { img: function (path, size) { return 'https://image.tmdb.test/t/p/' + (size || 'w200') + path; } },
     Select: { show: function (o) { controller = 'select'; calls.select.push(o); } },
     Player: {
       play: function (d) { calls.play.push(d); },
@@ -96,9 +187,20 @@ function makeEnv(opts) {
     },
     // opts.views = { <hash>: { percent, time, duration } } stands in for Storage 'file_view'.
     Timeline: {
+      listener: subscribe(),
       view: function (hash) {
-        var v = (opts.views || {})[hash] || {};
-        return { hash: hash, percent: v.percent || 0, time: v.time || 0, duration: v.duration || 0, handler: function () {} };
+        var v = views[hash] || {};
+        return { hash: hash, percent: v.percent || 0, time: v.time || 0, duration: v.duration || 0, handler: function (percent, time, duration) {
+          Lampa.Timeline.update({ hash: hash, percent: percent, time: time, duration: duration });
+        } };
+      },
+      // As core: store, redraw every bar with the hash, then tell the listener.
+      update: function (params) {
+        var road = { percent: params.percent, time: params.time || 0, duration: params.duration || 0 };
+        views[params.hash] = road;
+        var line = $('.time-line[data-hash="' + params.hash + '"]').toggleClass('hide', !params.percent);
+        line.children().css({ width: params.percent + '%' });
+        Lampa.Timeline.listener.send('update', { data: { hash: params.hash, road: road } });
       },
       render: function (view) {
         return $('<div class="time-line" data-hash="' + view.hash + '"><div style="width:' + view.percent + '%"></div></div>');
@@ -111,6 +213,7 @@ function makeEnv(opts) {
   var env = {
     Lampa: Lampa,
     $: $,
+    Navigator: Navigator,
     appready: opts.appready !== false,
     console: { log: function () { calls.log.push(Array.prototype.slice.call(arguments)); } }
   };
@@ -152,6 +255,17 @@ function makeEnv(opts) {
     },
     cancelLoading: function () { cancel(); },
     lastSelect: function () { return calls.select[calls.select.length - 1]; },
+    // Root of the active activity the plugin pushed, or null on the Card screen.
+    screen: function () {
+      return activities.length > 1 ? activities[activities.length - 1].activity.render() : null;
+    },
+    activeComponent: function () { return activities[activities.length - 1].component; },
+    // A remote key on the active controller; OK without an own enter handler fires hover:enter like core.
+    key: function (name) {
+      var c = controllers[controller] || {};
+      if (name === 'enter' && !c.enter) return focused && $(focused).trigger('hover:enter');
+      if (typeof c[name] === 'function') c[name]();
+    },
     // Card-screen root in the current `full_start_new` layout.
     cardRoot: function (html) {
       return $(html || '<div class="full-start-new">' +

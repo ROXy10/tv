@@ -15,7 +15,8 @@ var UAKCore = (function () {
   };
   var PROXY_HEADER_PREFIX = 'X-Uak-H-';
   // Menu level names (§4.7).
-  var LEVEL = { title: 'Тайтл', season: 'Сезон', voice: 'Озвучка', episode: 'Серія' };
+  // Сезон and Франшиза results are the Series screen's tabs; Тайтл is a menu to pick from.
+  var LEVEL = { title: 'Тайтл', season: 'Сезон', franchise: 'Франшиза', voice: 'Озвучка', episode: 'Серія' };
 
   // --- objects ---
 
@@ -424,6 +425,27 @@ var UAKCore = (function () {
     return v.original ? v.name + ' · оригінал / субтитри' : v.name;
   }
 
+  // --- Series screen (§4.7) ---
+
+  var WATCHED_PERCENT = 90;
+
+  /** An Episode counts as watched (the eye on its card) from 90 % of Timeline progress. */
+  function watched(percent) {
+    return Number(percent) >= WATCHED_PERCENT;
+  }
+
+  /** Header line "original name · year · Source"; the original is left out when it repeats the name. */
+  function cardMeta(card, sourceName) {
+    var names = cardNames(card);
+    return [names[1] !== names[0] ? names[1] : '', cardYear(card), sourceName].filter(Boolean).join(' · ');
+  }
+
+  /** "Сезон N • Студія" under an Episode card; the "(1-6)" range of a uakino Voice name is dropped. */
+  function episodeMeta(title, voice) {
+    var studio = String(voice.name || '').replace(/\s*\([^)]*\)\s*$/, '');
+    return LEVEL.season + ' ' + ((title && title.season) || 1) + ' • ' + studio;
+  }
+
   // --- saved Card choice: uak_choices = { '<movie|tv>_<id>': { source, studio, player, t } } ---
 
   var CHOICES_MAX = 200;
@@ -665,7 +687,7 @@ var UAKCore = (function () {
   }
 
   /**
-   * /anime body → { titles by year and id, auto, level: Тайтл }; a film Card sees only movie entries when there are any.
+   * /anime body → { titles by year and id, auto, level: Франшиза for a serial Card, else Тайтл }; a film Card sees only movie entries when there are any.
    * byName: fuzzy search results, so only entries matching the Card names stay and movies are ranked (§4.3).
    */
   function anihubTitles(body, card, byName) {
@@ -686,7 +708,7 @@ var UAKCore = (function () {
     var list = movies.length ? movies : all;
     var auto = list.length === 1 ? list[0].t : null;
     if (!auto && byName && movies.length) auto = autoPick(movies.slice().sort(function (x, y) { return y.s - x.s; }));
-    return { titles: list.map(function (x) { return x.t; }), auto: auto, level: LEVEL.title };
+    return { titles: list.map(function (x) { return x.t; }), auto: auto, level: kind === 'serial' ? LEVEL.franchise : LEVEL.title };
   }
 
   // Players read from episode-sources, in menu order; moonanime never (ADR 0003).
@@ -803,6 +825,9 @@ var UAKCore = (function () {
     otherPlayers: otherPlayers,
     orderVoices: orderVoices,
     voiceLabel: voiceLabel,
+    episodeMeta: episodeMeta,
+    cardMeta: cardMeta,
+    watched: watched,
     choiceKey: choiceKey,
     readChoices: readChoices,
     saveChoice: saveChoice,

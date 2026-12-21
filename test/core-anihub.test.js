@@ -48,7 +48,7 @@ test('anihubImdb: card.imdb_id, else external_ids.imdb_id', function () {
 
 test('A3: the IMDb Franchise → every entry by year and id, with its type', function () {
   var r = core.anihubTitles(fixture('anihub-search-imdb-aot.json'), AOT, false);
-  assert.equal(r.level, 'Тайтл');
+  assert.equal(r.level, 'Франшиза', 'a Franchise is tabs of the Series screen, not an ambiguous Тайтл menu');
   assert.equal(r.auto, null);
   assert.deepEqual(labels(r), [
     'Атака титанів · TV · 2013',
@@ -83,6 +83,7 @@ test('a film Card with several movie entries gets a menu of the movies', functio
   ] });
   var r = core.anihubTitles(body, YOUR_NAME, false);
   assert.equal(r.auto, null);
+  assert.equal(r.level, 'Тайтл');
   assert.deepEqual(labels(r), ['А · Фільм · 2014', 'Б · Фільм · 2015']);
 });
 
