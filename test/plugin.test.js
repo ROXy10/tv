@@ -131,6 +131,31 @@ test('back on the Card screen after the UAFresh priority button: the focus stays
   assert.deepEqual(row(root), ['uak', 'priority', 'Смотреть']);
 });
 
+test('UAKino itself as the Lampa priority button: no flag button, its copy keeps the focus and opens the search', function () {
+  var h = boot();
+  var root = h.cardRoot();
+  var screen = h.showCard(root, null, { priority: '.view--uak' });
+  assert.deepEqual(row(root), ['priority', 'Смотреть']);
+  assert.equal(root.find('.uak-flag').length, 0);
+  assert.ok(h.$(h.focused()).is('.button--priority.view--uak'));
+  h.backToCard(screen);
+  assert.deepEqual(row(root), ['priority', 'Смотреть']);
+  assert.ok(h.$(h.focused()).hasClass('button--priority'));
+  h.key('enter');
+  assert.equal(h.calls.net[0].url, 'https://uakino.best/index.php?do=search');
+});
+
+test('Lampa priority moved from UAKino to UAFresh on the open Card screen: the flag button is back, first', function () {
+  var h = boot();
+  var root = uafreshRoot(h);
+  var screen = h.showCard(root, null, { priority: '.view--uak' });
+  screen.priority = '.view--uafresh';
+  h.backToCard(screen);
+  assert.deepEqual(row(root), ['uak', 'priority', 'Смотреть']);
+  assert.equal(root.find('.button--priority').text(), 'UAFresh');
+  assert.ok(h.$(h.focused()).hasClass('uak-flag'));
+});
+
 function uakButtons(root) {
   return [root.find('.uak-flag').length, root.find('.view--uak').length];
 }

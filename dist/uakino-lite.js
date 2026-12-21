@@ -259,7 +259,7 @@ var UAKCore = (function () {
       if (!sameName(items[i], names) || (items[i].year && items[i].year < minYear)) continue;
       var t = copyOwn({}, items[i]);
       t.season = t.season || 1;
-      t.label = LEVEL.season + ' ' + t.season + (t.year ? ' (' + t.year + ')' : '');
+      t.label = seasonLabel(t) + (t.year ? ' (' + t.year + ')' : '');
       seasons.push({ t: t, i: i });
     }
     if (!seasons.length) {
@@ -484,9 +484,14 @@ var UAKCore = (function () {
     return [names[1] !== names[0] ? names[1] : '', cardYear(card), sourceName].filter(Boolean).join(' · ');
   }
 
+  /** «Сезон N»; a Title without a number is Season 1. */
+  function seasonLabel(title) {
+    return LEVEL.season + ' ' + ((title && title.season) || 1);
+  }
+
   /** Tab of a Title: «Сезон N» for uakino, «<Тип> · <рік>» for AniHub. */
   function tabLabel(title) {
-    if (title.source !== 'anihub') return LEVEL.season + ' ' + (title.season || 1);
+    if (title.source !== 'anihub') return seasonLabel(title);
     return [ANIHUB_TYPES[title.type] || title.type, title.year].filter(Boolean).join(' · ');
   }
 
@@ -497,7 +502,7 @@ var UAKCore = (function () {
 
   /** "Сезон N • Студія" under an Episode card. */
   function episodeMeta(title, voice) {
-    return LEVEL.season + ' ' + ((title && title.season) || 1) + ' • ' + voiceName(voice);
+    return seasonLabel(title) + ' • ' + voiceName(voice);
   }
 
   /** Index of the tab to open first: the saved choice's Title (same Source), else 0. */
@@ -530,13 +535,13 @@ var UAKCore = (function () {
   /**
    * What the Series screen does when the external Програвач returns ep with percent: { next } counts down to it,
    * { tab } focuses the next Title's tab after the last Episode, null does nothing.
-   * o = { percent, active, enabled (playlist_next), voice, ep, tab, tabs (count) }.
+   * o = { percent, active, enabled (playlist_next), voice, ep, tab, tabCount }.
    */
   function autoNext(o) {
     if (!o.active || !watched(o.percent)) return null;
     var next = nextEpisode(o.voice, o.ep);
     if (next) return o.enabled ? { next: next } : null;
-    return o.tab + 1 < o.tabs ? { tab: o.tab + 1 } : null;
+    return o.tab + 1 < o.tabCount ? { tab: o.tab + 1 } : null;
   }
 
   // --- saved Card choice: uak_choices = { '<movie|tv>_<id>': { source, studio, player, title, t } } ---
@@ -992,6 +997,10 @@ if (typeof module !== 'undefined' && module.exports) module.exports = UAKCore;
 
     // --- util ---
 
+    function jq() {
+      return env.$ || env.jQuery;
+    }
+
     function flag(key) {
       var v = Lampa.Storage.field(key);
       return v === true || v === 'true';
@@ -1257,7 +1266,7 @@ if (typeof module !== 'undefined' && module.exports) module.exports = UAKCore;
 
     /**
      * open(ok, err) and rate(ok(rating), err) run in parallel; ok gets the Voices rated (core.rateVoices).
-     * A failed, unparsable or late rating gives unrated Voices, console-only; an open failure is err as before.
+     * A failed, unparsable or late rating gives unrated Voices, console-only: the rating is optional, the Voices are not.
      */
     function withRating(open, rate, ok, err) {
       var voices = null;
@@ -1289,6 +1298,13 @@ if (typeof module !== 'undefined' && module.exports) module.exports = UAKCore;
       });
       // Not after an open that already failed: nothing would show it.
       if (!done) rate(function (r) { settle(r, r ? '' : 'unknown format'); }, function (e) { settle(null, 'HTTP ' + e.status); });
+    }
+
+    /** A Source's open(title, ok, err): its openVoices and rate of the Title under withRating. */
+    function ratedOpen(openVoices, rate) {
+      return function (title, ok, err) {
+        withRating(function (ok, err) { openVoices(title, ok, err); }, function (ok, err) { rate(title, ok, err); }, ok, err);
+      };
     }
 
     function makeUakino() {
@@ -1344,10 +1360,6 @@ if (typeof module !== 'undefined' && module.exports) module.exports = UAKCore;
         }, err);
       }
 
-      function open(title, ok, err) {
-        withRating(function (ok, err) { openVoices(title, ok, err); }, function (ok, err) { rate(title, ok, err); }, ok, err);
-      }
-
       // playlists.php → on failure the Title page: player on it → xfield from data-xfname → ashdi iframe (§4.4).
       function openVoices(title, ok, err) {
         var host = uakHost();
@@ -1396,7 +1408,7 @@ if (typeof module !== 'undefined' && module.exports) module.exports = UAKCore;
         playlist('playlist', titlePage);
       }
 
-      return { id: 'uakino', name: 'UAKino', search: search, open: open };
+      return { id: 'uakino', name: 'UAKino', search: search, open: ratedOpen(openVoices, rate) };
     }
 
     function makeAnihub() {
@@ -1431,10 +1443,6 @@ if (typeof module !== 'undefined' && module.exports) module.exports = UAKCore;
           }, err);
       }
 
-      function open(title, ok, err) {
-        withRating(function (ok, err) { openVoices(title, ok, err); }, function (ok, err) { rate(title, ok, err); }, ok, err);
-      }
-
       function openVoices(title, ok, err) {
         var url = core.ANIHUB_SITE + '/api/anime/' + title.id + '/episode-sources';
         srcRequest(url, { headers: { 'X-API-Key': core.anihubKey(new Date()) } }, function (body) {
@@ -1450,7 +1458,7 @@ if (typeof module !== 'undefined' && module.exports) module.exports = UAKCore;
         });
       }
 
-      return { id: 'anihub', name: 'AniHub', search: search, open: open };
+      return { id: 'anihub', name: 'AniHub', search: search, open: ratedOpen(openVoices, rate) };
     }
 
     var SOURCES = { uakino: makeUakino(), anihub: makeAnihub() };
@@ -1555,7 +1563,7 @@ if (typeof module !== 'undefined' && module.exports) module.exports = UAKCore;
       });
     }
 
-    // Select renders subtitle under the title, so the name stays as it was; a Voice without rating has none.
+    // The rating is a subtitle, not part of the title: core Select drops an empty one, so unrated items look plain.
     function voiceItem(v, selected) {
       var item = { title: core.escapeHtml(core.voiceLabel(v)), voice: v, selected: selected };
       if (v.rating) item.subtitle = core.escapeHtml(core.ratingLabel(v.rating));
@@ -1620,9 +1628,8 @@ if (typeof module !== 'undefined' && module.exports) module.exports = UAKCore;
     // --- Series screen (Екран Серій, §4.7): a Lampa activity for serial Cards ---
 
     var SCREEN = 'uak_series';
-    // Episode cards a row, as SCREEN_CSS lays them out.
+    // Episode cards a row; SCREEN_CSS sizes .uak-ep from it, and the remote's up from the grid relies on it.
     var GRID_COLS = 4;
-    // Controller of the Autonext countdown and its length (§4.8).
     var AUTONEXT = 'uak_autonext';
     var AUTONEXT_SECONDS = 5;
     var EYE = '<svg class="uak-ep__eye" viewBox="0 0 24 24" fill="currentColor"><path d="M12 5C6 5 2 12 2 12s4 7 10 7 10-7 ' +
@@ -1630,18 +1637,19 @@ if (typeof module !== 'undefined' && module.exports) module.exports = UAKCore;
     // Lampa stores the activity object as JSON, so the live data stays here, keyed by uak_screen.
     var screens = {};
     var screenSeq = 0;
+    var SCREENS_KEPT = 10;
 
     /** data = { card, source, ids: Source ids as for openSource, tabs: [Title], title, voices: [Voice] in menu order }. */
     function openScreen(data, replace) {
       screenSeq++;
       screens[screenSeq] = data;
-      delete screens[screenSeq - 10];
+      delete screens[screenSeq - SCREENS_KEPT];
       Lampa.Activity[replace ? 'replace' : 'push']({ url: '', title: core.cardNames(data.card)[0], component: SCREEN, card: data.card, uak_screen: screenSeq });
     }
 
     /** Lampa component (create/start/render/destroy): a tab per Title over the Episode cards of the current Voice. */
     function SeriesScreen(object) {
-      var $ = env.$ || env.jQuery;
+      var $ = jq();
       var data = screens[object.uak_screen];
       var html = $('<div class="uak-series"></div>');
       var tabsRow = $('<div class="uak-series__tabs"></div>');
@@ -1676,7 +1684,7 @@ if (typeof module !== 'undefined' && module.exports) module.exports = UAKCore;
       }
 
       // Select hides itself before onSelect and onBack, so both hand the remote back to the screen.
-      function chooseVoice(ctx) {
+      function showVoiceSelect(ctx) {
         var saved = core.pickVoice(ctx.voices, savedChoice(ctx.card));
         Lampa.Select.show({
           title: ctx.source.name + ' — ' + core.LEVEL.voice,
@@ -1746,7 +1754,7 @@ if (typeof module !== 'undefined' && module.exports) module.exports = UAKCore;
           voice: p.voice,
           ep: p.ep,
           tab: p.tab,
-          tabs: data.tabs.length
+          tabCount: data.tabs.length
         });
         if (step && step.next) countdown(p.voice, step.next);
         else if (step) focusOn(tabsRow.children()[step.tab]);
@@ -1865,7 +1873,7 @@ if (typeof module !== 'undefined' && module.exports) module.exports = UAKCore;
             openSource(data.card, [ids[1], ids[0]], 'content', true);
           }));
         }
-        voiceBtn.on('hover:enter', function () { chooseVoice(ctx); });
+        voiceBtn.on('hover:enter', function () { showVoiceSelect(ctx); });
         drawTabs();
         html.append(head(data.card, data.source.name), bar.append(voiceBtn), tabsRow, grid);
         var i = data.tabs.indexOf(data.title);
@@ -1935,13 +1943,13 @@ if (typeof module !== 'undefined' && module.exports) module.exports = UAKCore;
     function addButton(e) {
       if (e.type !== 'complite') return;
       try {
-        var $ = env.$ || env.jQuery;
+        var $ = jq();
         var root = e.object.activity.render();
         var card = e.data.movie;
         var box = root.find('.full-start-new__buttons').first();
-        if (box.length && !root.find('.uak-flag').length) {
+        if (box.length && !box.data('uakFlag')) {
           var flag = $(FLAG_HTML).data('uakOwn', true);
-          box.prepend(flag.on('hover:enter', function () {
+          box.data('uakFlag', flag).prepend(flag.on('hover:enter', function () {
             flag.data('uakOwn', true);
             onButton(card);
           }));
@@ -1966,14 +1974,17 @@ if (typeof module !== 'undefined' && module.exports) module.exports = UAKCore;
       if (e.name !== 'full_start') return;
       try {
         var root = Lampa.Activity.active().activity.render();
-        var flag = root.find('.uak-flag').first();
-        if (!flag.length) return;
+        var box = root.find('.full-start-new__buttons').first();
+        var flag = box.data('uakFlag');
+        if (!flag) return;
+        // Core's priority copy of our own item already launches UAKino; kept detached in case the priority moves.
+        if (box.find('.button--priority.view--uak').length) return void flag.detach();
+        if (box.children()[0] !== flag[0]) box.prepend(flag);
         flag.siblings('.selector').each(function () {
-          var other = (env.$ || env.jQuery)(this);
+          var other = jq()(this);
           if (other.data('uakSeen')) return;
           other.data('uakSeen', true).on('hover:enter', function () { flag.data('uakOwn', false); });
         });
-        if (flag.prev().length) flag.parent().prepend(flag);
         if (flag.data('uakOwn')) Lampa.Controller.collectionFocus(flag[0], root);
       } catch (err) {
         log('button toggle failed', err && err.message);
@@ -1984,7 +1995,6 @@ if (typeof module !== 'undefined' && module.exports) module.exports = UAKCore;
     var FLAG_CSS = '.full-start-new__buttons .full-start__button.uak-flag.selector span{display:inline}' +
       '.full-start__button.uak-flag>svg{height:1em;border-radius:0.15em}';
 
-    // Series screen: 4 cards a row, the Card backdrop dimmed under a big Episode number.
     var SCREEN_CSS = '.uak-series{padding:1.5em 2em}.uak-series__head{display:flex;margin-bottom:1.5em}' +
       '.uak-series__poster{width:9em;flex-shrink:0;margin-right:1.5em}.uak-series__poster img{width:100%;border-radius:.5em}' +
       '.uak-series__title{font-size:2.2em;font-weight:600}.uak-series__meta{opacity:.7;margin:.4em 0 .8em}' +
@@ -1997,7 +2007,7 @@ if (typeof module !== 'undefined' && module.exports) module.exports = UAKCore;
       '.uak-tab{flex-shrink:0;padding:.5em 1.1em;margin-right:.6em;border-radius:1em;background:rgba(255,255,255,.08)}' +
       '.uak-tab--active{background:rgba(255,255,255,.25)}.uak-tab.focus{background:#fff;color:#000}' +
       '.uak-series__grid{display:flex;flex-wrap:wrap;margin:0 -.5em}' +
-      '.uak-ep{position:relative;width:calc(25% - 1em);margin:.5em;border-radius:.6em;overflow:hidden;background:#1d1d1d}' +
+      '.uak-ep{position:relative;width:calc(' + 100 / GRID_COLS + '% - 1em);margin:.5em;border-radius:.6em;overflow:hidden;background:#1d1d1d}' +
       '.uak-ep.focus{box-shadow:0 0 0 .25em #fff}' +
       '.uak-ep__img{padding-top:56%;background-size:cover;background-position:center;opacity:.35}' +
       '.uak-ep__num{position:absolute;top:.15em;left:.35em;font-size:3.4em;font-weight:700}' +
@@ -2009,7 +2019,7 @@ if (typeof module !== 'undefined' && module.exports) module.exports = UAKCore;
       '.uak-autonext__text{font-size:1.4em;font-weight:600}.uak-autonext__name{margin:.3em 0}.uak-autonext__hint{opacity:.6;font-size:.85em}';
 
     function addStyle() {
-      var $ = env.$ || env.jQuery;
+      var $ = jq();
       if (!$('#uak-style').length) $('head').append($('<style id="uak-style"></style>').text(FLAG_CSS + SCREEN_CSS));
     }
 
