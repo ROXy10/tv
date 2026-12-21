@@ -392,10 +392,12 @@ X-API-Key: <sha256hex(ANIHUB_SALT + '_' + YYYY-MM-DD за UTC)>
   - Поряд із `file` є `subtitle:"[Українські]https://…vtt"` (фільм) або `subtitle:""` — для v1.2.
 - **fenix** (фікстури `fenix-player.html`, `fenix-episode.json`):
   1. GET `vod_url` → з HTML дістати `window.FENIX_PLAYLIST = {…};`. Звідти беремо `slug` і `playback.token` (діє 6 год: `exp − iat` = 21600). Також `window.FENIX_MEDIA_ACCESS={…};` → `token` (24 год, на одну Серію: `media_path_prefix` = `anime/<slug>/ep001/`). Пробіли навколо `=` різні (`FENIX_PLAYLIST = `, `FENIX_MEDIA_ACCESS=`), тож регулярний вираз — `window\.FENIX_PLAYLIST\s*=\s*(\{.*?\});` (так само для `FENIX_MEDIA_ACCESS`), кожен у своєму `<script>` в одному рядку. `FENIX_PLAYLIST.episodes` містить лише Серію цього `vod_url`. Referer не потрібен.
-  2. GET `https://fenixplay.xyz/api/playback/<slug>/episodes/<edition>/<n>` із заголовком `X-Fenix-Playback: <playback.token>`. Звідти береться `episode.hls_master_url`.
-     - `playback.token` прив'язаний до клієнта (claim `ctx`): з іншим `User-Agent` API відповідає 403. Тому кроки 1 і 2 йдуть з **однаковим** `User-Agent` (і з того самого пристрою).
+  2. GET `https://fenixplay.xyz/api/playback/<slug>/episodes/<edition>/<n>` із заголовком `X-Fenix-Playback: <playback.token>`; `edition` і `n` — з `FENIX_PLAYLIST.episodes[0]` (`edition` або `default_edition`, `number`), а не з AniHub. Звідти береться `episode.hls_master_url`.
+     - `playback.token` прив'язаний до клієнта (claim `ctx`): з іншим `User-Agent` API відповідає 403. Тому кроки 1 і 2 йдуть з **однаковим** `User-Agent` (і з того самого пристрою). Плагін власного `User-Agent` не ставить: обидва запити йдуть через той самий `request` і мають типовий UA клієнта (`native()` на Android, `Mozilla/5.0` у dev-проксі).
+     - Немає `slug`, Серії в `FENIX_PLAYLIST.episodes`, `playback.token` або токена `FENIX_MEDIA_ACCESS` чи `hls_master_url` → «посилання на відео не знайдено», без запиту до API.
      - Без токена — 403 `{"detail":"Open the Fenix player to access this episode"}`.
-  3. URL відтворення — `hls_master_url + '&token=' + <media token>` (`hls_master_url` уже має `?v=…`). Referer не потрібен.
+  3. URL відтворення — `hls_master_url + '&token=' + <media token>` (`hls_master_url` уже має `?v=…`; без `?` — `'?token='`). Referer не потрібен. Media-токен до `User-Agent` не прив'язаний: master з UA Програвача теж віддає 200 (живий запит 21.12.2026).
+  4. Обидва запити робить `resolve` Серії, тож для сусідніх Серій плейлиста — лише коли Програвач до них дійде (§7, лінивий плейлист); 429 будь-якого з двох — Noty fenix з §4.9.
 
   Master fenix: 1080p HEVC (`hvc1`) + 480p AVC. `episode.tracks[].cast_avc_url` (`master_avc.m3u8`) містить лише 480p AVC. `episode.video_codec` = `hevc`.
 
@@ -734,3 +736,6 @@ SPEC.md  GLOSSARY.md  docs/adr/
 | `Timeline.link` (задача 06) | не передаємо: для OVA з `season: 1` вказав би на перший сезон; збіг із Lampa дає hash |
 | Коли саме пишеться вибір (задача 06) | після успішного `resolve`, перед `Player.play`; Серія, що не відкрилась, нічого не пише |
 | Збережене Джерело (задача 09) | лише переставляє доступні Джерела (`orderSources`): набір дає правило за `isAnime` і `uak_anihub`, тож збережений AniHub для не-аніме або при вимкненому `uak_anihub` відпадає сам |
+| `User-Agent` для fenix (задача 08) | власного не ставимо: сторінка Плеєра й API йдуть через один `request` з типовим UA клієнта, тож токен збігається; media-токен від UA не залежить |
+| Номер і edition Серії для API fenix (задача 08) | з `FENIX_PLAYLIST.episodes[0]` сторінки `vod_url`, а не з `episode_number` AniHub: slug і нумерація fenix свої |
+| Озвучка fenix без токенів або без `hls_master_url` (задача 08) | «посилання на відео не знайдено»; 429 сторінки чи API — Noty fenix |

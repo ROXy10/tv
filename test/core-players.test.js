@@ -38,6 +38,34 @@ test('extractAshdiFile: geo stub page without file gives null', function () {
   assert.equal(core.extractAshdiFile('<title>Змініть країну перегляду</title><p>Плеєр недоступний для перегляду</p>'), null);
 });
 
+test('parseFenixPage: episode API URL from FENIX_PLAYLIST, playback and media tokens from both globals', function () {
+  var p = core.parseFenixPage(fixture('fenix-player.html'));
+  assert.equal(p.api, 'https://fenixplay.xyz/api/playback/friren-shcho-provodzhaye-v-ostannyu-put/episodes/tv/1');
+  assert.match(p.playback, /^eyJhbGciOiJIUzI1NiIs.*\.wZWp64D83dBwKP0Ipoq-5yHRljfao-gHZ6HpTNaIfSg$/);
+  assert.match(p.media, /^eyJhbGciOiJIUzI1NiIs.*\.1jm4LI3o7ITEjMbxjxNh71l9tjBVjfCYM449fRkaAKc$/);
+});
+
+test('parseFenixPage: a page without either token gives null', function () {
+  var playlist = '<script>window.FENIX_PLAYLIST = {"slug":"s","default_edition":"tv","episodes":[{"number":2,"edition":"tv"}],' +
+    '"playback":{"token":"p"}};</script>';
+  var media = '<script>window.FENIX_MEDIA_ACCESS={"token":"m"};</script>';
+  assert.deepEqual(core.parseFenixPage(playlist + media),
+    { api: 'https://fenixplay.xyz/api/playback/s/episodes/tv/2', playback: 'p', media: 'm' });
+  assert.equal(core.parseFenixPage(playlist), null);
+  assert.equal(core.parseFenixPage(media), null);
+  assert.equal(core.parseFenixPage(playlist.replace('"token":"p"', '"token":""') + media), null);
+  assert.equal(core.parseFenixPage('<html>Not found</html>'), null);
+});
+
+test('fenixStreamUrl: hls_master_url + &token=<media token>', function () {
+  assert.equal(core.fenixStreamUrl(fixture('fenix-episode.json'), 'MT'),
+    'https://media.fenixplay.xyz/anime/friren-shcho-provodzhaye-v-ostannyu-put/ep001/audio/' +
+    '52cbdbc6e4284bc0b65a2c0bf64edbe5_stream_1/retimed/62bae0ba-0d96-4486-9ab2-6bba6b6e5fde/master.m3u8' +
+    '?v=62bae0ba-0d96-4486-9ab2-6bba6b6e5fde&token=MT');
+  assert.equal(core.fenixStreamUrl('{"episode":{"hls_master_url":"https://m/x.m3u8"}}', 'MT'), 'https://m/x.m3u8?token=MT');
+  assert.equal(core.fenixStreamUrl('{"episode":{}}', 'MT'), null);
+});
+
 test('quality: one entry is still a map; plain URL is not a map', function () {
   assert.deepEqual(core.quality('[720p]https://a/720.m3u8'), { url: 'https://a/720.m3u8', quality: { '720p': 'https://a/720.m3u8' } });
   assert.deepEqual(core.quality('https://a/x.m3u8'), { url: 'https://a/x.m3u8' });
