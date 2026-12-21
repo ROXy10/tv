@@ -7,10 +7,10 @@
  *   GET /uakino-lite.js   -> dist/uakino-lite.js, re-read on each request
  * Mimics the Android native client: follows redirects, default User-Agent "Mozilla/5.0",
  * Content-Length > 2 MiB -> "[Response too large, skipped]", network failure -> dropped connection (status 0).
- * Usage: node tools/dev-proxy.js [port]
+ * Upstream goes through global fetch, which also adds "Accept-Language: *" when the plugin sends none.
+ * Usage: node tools/dev-proxy.js [port]; in the Claude sandbox prefix env NODE_USE_ENV_PROXY=1.
  */
 const http = require('node:http');
-const https = require('node:https');
 const fs = require('node:fs');
 const path = require('node:path');
 
@@ -19,10 +19,10 @@ const PORT = 8787;
 const PREFIX = 'x-uak-h-';
 const MAX_BODY = 2 * 1024 * 1024;
 const TOO_LARGE = '[Response too large, skipped]';
-const MAX_REDIRECTS = 5;
 const TIMEOUT_MS = 30000;
 const DEFAULT_DIST = path.join(__dirname, '..', 'dist', 'uakino-lite.js');
-const PASS_HEADERS = ['content-type', 'content-encoding'];
+// No content-encoding: fetch hands over the decoded body.
+const PASS_HEADERS = ['content-type'];
 
 function cors(extra) {
   return Object.assign({ 'Access-Control-Allow-Origin': '*' }, extra);
@@ -36,25 +36,16 @@ function upstreamHeaders(reqHeaders) {
   return out;
 }
 
-function forward(target, method, headers, body, redirects, done) {
-  const lib = target.protocol === 'https:' ? https : http;
-  const h = Object.assign({}, headers);
-  if (body.length) h['content-length'] = String(body.length);
-  const req = lib.request(target, { method, headers: h, timeout: TIMEOUT_MS }, (res) => {
-    const location = res.headers.location;
-    if ([301, 302, 303, 307, 308].includes(res.statusCode) && location && redirects < MAX_REDIRECTS) {
-      res.resume();
-      const keep = res.statusCode === 307 || res.statusCode === 308;
-      const next = Object.assign({}, headers);
-      if (!keep) delete next['content-type'];
-      forward(new URL(location, target), keep ? method : 'GET', next, keep ? body : Buffer.alloc(0), redirects + 1, done);
-      return;
-    }
-    done(null, res);
+// Global fetch, not node:https: Cloudflare challenges node:https on uakino search where fetch and curl pass.
+// fetch follows redirects (POST -> GET on 301/302/303) and decodes gzip itself.
+function forward(target, method, headers, body) {
+  return fetch(target, {
+    method,
+    headers,
+    body: method === 'POST' ? body : undefined,
+    redirect: 'follow',
+    signal: AbortSignal.timeout(TIMEOUT_MS)
   });
-  req.on('timeout', () => req.destroy(new Error('upstream timeout')));
-  req.on('error', (err) => done(err));
-  req.end(body);
 }
 
 function createServer(opts = {}) {
@@ -109,23 +100,22 @@ function createServer(opts = {}) {
     req.on('data', (c) => chunks.push(c));
     req.on('end', () => {
       const body = Buffer.concat(chunks);
-      forward(target, req.method, upstreamHeaders(req.headers), body, 0, (err, up) => {
-        if (err) {
-          log(`proxy ${req.method} ${target.href} failed: ${err.message}`);
-          res.destroy();
-          return;
-        }
-        log(`proxy ${req.method} ${target.href} -> ${up.statusCode}`);
-        if (Number(up.headers['content-length']) > MAX_BODY) {
-          up.destroy();
+      forward(target, req.method, upstreamHeaders(req.headers), body).then(async (up) => {
+        log(`proxy ${req.method} ${target.href} -> ${up.status}`);
+        if (Number(up.headers.get('content-length')) > MAX_BODY) {
+          up.body && up.body.cancel();
           res.writeHead(200, cors({ 'Content-Type': 'text/plain' }));
           res.end(TOO_LARGE);
           return;
         }
+        const data = Buffer.from(await up.arrayBuffer());
         const headers = cors();
-        for (const name of PASS_HEADERS) if (up.headers[name]) headers[name] = up.headers[name];
-        res.writeHead(up.statusCode, headers);
-        up.pipe(res);
+        for (const name of PASS_HEADERS) if (up.headers.get(name)) headers[name] = up.headers.get(name);
+        res.writeHead(up.status, headers);
+        res.end(data);
+      }).catch((err) => {
+        log(`proxy ${req.method} ${target.href} failed: ${err.message}`);
+        res.destroy();
       });
     });
   });
