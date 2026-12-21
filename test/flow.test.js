@@ -147,7 +147,7 @@ test('T12: nothing found → Noty, loader closed, back on the Card screen', func
   h.respond({ ok: EMPTY_SEARCH });
   h.respond({ ok: EMPTY_SEARCH });
   press(h, DUNE2);
-  assert.deepEqual(h.calls.noty, ['UAKino: нічого не знайдено']);
+  assert.deepEqual(h.calls.noty, ['RKino: нічого не знайдено']);
   assert.deepEqual(h.calls.toggle, ['full_start']);
   assert.equal(h.calls.select.length, 0);
   loaderBalanced(h);
@@ -198,7 +198,7 @@ test('403 from uakino search → Cloudflare Noty and back to the Card screen', f
   var h = boot();
   h.respond({ err: [{ status: 403, message: 'request error: 403' }] });
   press(h, DUNE2);
-  assert.deepEqual(h.calls.noty, ['UAKino: сайт заблокував запит (Cloudflare)']);
+  assert.deepEqual(h.calls.noty, ['RKino: сайт заблокував запит (Cloudflare)']);
   assert.deepEqual(h.calls.toggle, ['full_start']);
   loaderBalanced(h);
 });
@@ -207,7 +207,7 @@ test('network failure or timeout (status 0) → "сторінка / плеєр �
   var h = boot();
   h.respond({ err: [{ status: 0, message: 'request error: timeout' }] });
   press(h, DUNE2);
-  assert.deepEqual(h.calls.noty, ['UAKino: сторінка / плеєр не відкрився']);
+  assert.deepEqual(h.calls.noty, ['RKino: сторінка / плеєр не відкрився']);
   loaderBalanced(h);
 });
 
@@ -226,7 +226,7 @@ test('playlists.php answering "Error" and an empty Title page → "плейли�
   h.respond({ ok: 'Error' });
   h.respond({ ok: fixture('title-film.html') });
   press(h, DUNE2);
-  assert.deepEqual(h.calls.noty, ['UAKino: плейлист не отримано']);
+  assert.deepEqual(h.calls.noty, ['RKino: плейлист не отримано']);
   assert.deepEqual(h.calls.toggle, ['full_start']);
   loaderBalanced(h);
 });
@@ -238,7 +238,7 @@ test('ashdi page without file → "посилання на відео не зн�
   press(h, DUNE2);
   h.respond({ ok: '<title>Змініть країну перегляду</title>' });
   pick(h, 'Дубляж Postmodern');
-  assert.deepEqual(h.calls.noty, ['UAKino: посилання на відео не знайдено']);
+  assert.deepEqual(h.calls.noty, ['RKino: посилання на відео не знайдено']);
   assert.equal(h.lastSelect().title, 'UAKino — Озвучка');
   assert.equal(h.calls.play.length, 0);
   loaderBalanced(h);
@@ -251,7 +251,7 @@ test('ashdi "#2" link → Noty about the encoded link', function () {
   press(h, DUNE2);
   h.respond({ ok: "new Playerjs({file:'#2abc'})" });
   pick(h, 'Дубляж Postmodern');
-  assert.deepEqual(h.calls.noty, ['UAKino: посилання закодоване (#2) — потрібен декодер']);
+  assert.deepEqual(h.calls.noty, ['RKino: посилання закодоване (#2) — потрібен декодер']);
 });
 
 function onePlaylist(lis) {

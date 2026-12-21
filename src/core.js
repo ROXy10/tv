@@ -1,4 +1,4 @@
-/* UAKino Lite: pure functions (no Lampa.*). ES5 only. */
+/* RKino: pure functions (no Lampa.*). ES5 only. */
 var UAKCore = (function () {
   'use strict';
 
@@ -15,7 +15,8 @@ var UAKCore = (function () {
   };
   var PROXY_HEADER_PREFIX = 'X-Uak-H-';
   // Menu level names (§4.7).
-  var LEVEL = { title: 'Тайтл', season: 'Сезон', voice: 'Озвучка', episode: 'Серія' };
+  // Сезон and Франшиза results are the Series screen's tabs; Тайтл is a menu to pick from.
+  var LEVEL = { title: 'Тайтл', season: 'Сезон', franchise: 'Франшиза', voice: 'Озвучка', episode: 'Серія' };
 
   // --- objects ---
 
@@ -258,7 +259,7 @@ var UAKCore = (function () {
       if (!sameName(items[i], names) || (items[i].year && items[i].year < minYear)) continue;
       var t = copyOwn({}, items[i]);
       t.season = t.season || 1;
-      t.label = LEVEL.season + ' ' + t.season + (t.year ? ' (' + t.year + ')' : '');
+      t.label = seasonLabel(t) + (t.year ? ' (' + t.year + ')' : '');
       seasons.push({ t: t, i: i });
     }
     if (!seasons.length) {
@@ -412,6 +413,50 @@ var UAKCore = (function () {
     };
   }
 
+  // --- Voice rating (§4.4, §4.6) ---
+
+  /** voice_statsr.php body → [{ studio, share (%), views }]; [] when the site has too little data; null for any other body. */
+  function parseUakinoRating(html) {
+    var root = doc(html).querySelector('#dlevotespopupcontent');
+    if (!root) return null;
+    return toArray(root.querySelectorAll('.vote')).map(function (el) {
+      var m = /^(.*)\(([\d.]+)%\)$/.exec(text(el));
+      var num = /\bnum_(\d+)\b/.exec(el.parentNode.innerHTML);
+      return m && num ? { studio: studioKey(m[1]), share: parseFloat(m[2]), views: parseInt(num[1], 10) } : null;
+    }).filter(Boolean);
+  }
+
+  /** Voices with .rating from the rating entry of their Studio (AniHub subtitles share the dub's); input not mutated. */
+  function rateVoices(voices, rating) {
+    var by = {};
+    (rating || []).forEach(function (r) { by[r.studio] = r; });
+    return voices.map(function (v) {
+      var r = by[String(v.studio).replace(/:sub$/, '')];
+      return r ? copyOwn({ rating: r }, v) : v;
+    });
+  }
+
+  function decimal(x) {
+    return String(Math.round(x * 10) / 10).replace('.', ',');
+  }
+
+  // Up to millions of uakino views fit a short line.
+  function compact(n) {
+    function part(x) { return x < 10 ? decimal(x) : String(Math.round(x)); }
+    if (n < 1000) return String(n);
+    return n < 1e6 ? part(n / 1000) + ' тис.' : part(n / 1e6) + ' млн';
+  }
+
+  /** «★ 4,8 · 👁 179» (AniHub), «74,6 % · 👁 1 млн» (uakino share of viewers); '' without a rating. */
+  function ratingLabel(r) {
+    if (!r) return '';
+    var parts = [];
+    if (r.score != null) parts.push('★ ' + decimal(r.score));
+    if (r.share != null) parts.push(decimal(r.share) + ' %');
+    parts.push('👁 ' + compact(r.views));
+    return parts.join(' · ');
+  }
+
   // --- menu (§4.7) ---
 
   /** Ukrainian Voices first, then original / subtitles, each group in source order. */
@@ -424,7 +469,82 @@ var UAKCore = (function () {
     return v.original ? v.name + ' · оригінал / субтитри' : v.name;
   }
 
-  // --- saved Card choice: uak_choices = { '<movie|tv>_<id>': { source, studio, player, t } } ---
+  // --- Series screen (§4.7) ---
+
+  var WATCHED_PERCENT = 90;
+
+  /** An Episode counts as watched (the eye on its card) from 90 % of Timeline progress. */
+  function watched(percent) {
+    return Number(percent) >= WATCHED_PERCENT;
+  }
+
+  /** Header line "original name · year · Source"; the original is left out when it repeats the name. */
+  function cardMeta(card, sourceName) {
+    var names = cardNames(card);
+    return [names[1] !== names[0] ? names[1] : '', cardYear(card), sourceName].filter(Boolean).join(' · ');
+  }
+
+  /** «Сезон N»; a Title without a number is Season 1. */
+  function seasonLabel(title) {
+    return LEVEL.season + ' ' + ((title && title.season) || 1);
+  }
+
+  /** Tab of a Title: «Сезон N» for uakino, «<Тип> · <рік>» for AniHub. */
+  function tabLabel(title) {
+    if (title.source !== 'anihub') return seasonLabel(title);
+    return [ANIHUB_TYPES[title.type] || title.type, title.year].filter(Boolean).join(' · ');
+  }
+
+  /** Voice name without the "(1-6)" Episode range of a uakino Voice. */
+  function voiceName(voice) {
+    return String(voice.name || '').replace(/\s*\([^)]*\)\s*$/, '');
+  }
+
+  /** "Сезон N • Студія" under an Episode card. */
+  function episodeMeta(title, voice) {
+    return seasonLabel(title) + ' • ' + voiceName(voice);
+  }
+
+  /** Index of the tab to open first: the saved choice's Title (same Source), else 0. */
+  function resumeTab(tabs, choice) {
+    if (!choice || choice.title == null) return 0;
+    for (var i = 0; i < tabs.length; i++) {
+      // uakino and AniHub ids are both numbers and may collide.
+      if (tabs[i].source === choice.source && String(tabs[i].id) === String(choice.title)) return i;
+    }
+    return 0;
+  }
+
+  /** The Episode after ep in its Voice; null after the last (no jump to the next Title, US 49). */
+  function nextEpisode(voice, ep) {
+    var i = voice.episodes.indexOf(ep);
+    return i < 0 ? null : voice.episodes[i + 1] || null;
+  }
+
+  /** Episode to focus (US 42–43): the last one with progress, the next once it is watched; none → the first. */
+  function resumeEpisode(voice, percents) {
+    for (var i = voice.episodes.length - 1; i >= 0; i--) {
+      var ep = voice.episodes[i];
+      if (Number(percents[i]) > 0) return watched(percents[i]) ? nextEpisode(voice, ep) || ep : ep;
+    }
+    return voice.episodes[0];
+  }
+
+  // --- Autonext after the external Програвач (§4.8) ---
+
+  /**
+   * What the Series screen does when the external Програвач returns ep with percent: { next } counts down to it,
+   * { tab } focuses the next Title's tab after the last Episode, null does nothing.
+   * o = { percent, active, enabled (playlist_next), voice, ep, tab, tabCount }.
+   */
+  function autoNext(o) {
+    if (!o.active || !watched(o.percent)) return null;
+    var next = nextEpisode(o.voice, o.ep);
+    if (next) return o.enabled ? { next: next } : null;
+    return o.tab + 1 < o.tabCount ? { tab: o.tab + 1 } : null;
+  }
+
+  // --- saved Card choice: uak_choices = { '<movie|tv>_<id>': { source, studio, player, title, t } } ---
 
   var CHOICES_MAX = 200;
 
@@ -455,8 +575,16 @@ var UAKCore = (function () {
     return out;
   }
 
-  /** Index of the Voice to highlight: same studio + player, else same studio; -1 if none. Source is not compared. */
-  function pickVoice(voices, choice) {
+  /**
+   * Index of the Voice to pick: same studio + player, else same studio; -1 if none. Source is not compared.
+   * current (the Voice shown before a tab change) is matched the same way before the saved choice.
+   */
+  function pickVoice(voices, choice, current) {
+    var i = matchVoice(voices, current);
+    return i >= 0 ? i : matchVoice(voices, choice);
+  }
+
+  function matchVoice(voices, choice) {
     if (!choice || !choice.studio) return -1;
     var studio = -1;
     for (var i = 0; i < voices.length; i++) {
@@ -665,7 +793,7 @@ var UAKCore = (function () {
   }
 
   /**
-   * /anime body → { titles by year and id, auto, level: Тайтл }; a film Card sees only movie entries when there are any.
+   * /anime body → { titles by year and id, auto, level: Франшиза for a serial Card, else Тайтл }; a film Card sees only movie entries when there are any.
    * byName: fuzzy search results, so only entries matching the Card names stay and movies are ranked (§4.3).
    */
   function anihubTitles(body, card, byName) {
@@ -686,7 +814,7 @@ var UAKCore = (function () {
     var list = movies.length ? movies : all;
     var auto = list.length === 1 ? list[0].t : null;
     if (!auto && byName && movies.length) auto = autoPick(movies.slice().sort(function (x, y) { return y.s - x.s; }));
-    return { titles: list.map(function (x) { return x.t; }), auto: auto, level: LEVEL.title };
+    return { titles: list.map(function (x) { return x.t; }), auto: auto, level: kind === 'serial' ? LEVEL.franchise : LEVEL.title };
   }
 
   // Players read from episode-sources, in menu order; moonanime never (ADR 0003).
@@ -738,6 +866,16 @@ var UAKCore = (function () {
     return { voices: voices, season: season || 1, skipped: skipped };
   }
 
+  /** dub-ratings body → [{ studio: slug, name, score (null without votes), votes, views }]; null when not that shape. */
+  function parseAnihubRating(body) {
+    var data = parseJson(body);
+    if (!data || !(data.items instanceof Array)) return null;
+    return data.items.map(function (r) {
+      return { studio: r.studio_slug || studioKey(r.studio_name), score: r.average == null ? null : r.average,
+        votes: r.votes || 0, views: r.viewers || 0 };
+    });
+  }
+
   // --- host and messages ---
 
   /** uak_host value → "https://host" without trailing slash; empty or unset → default. */
@@ -766,7 +904,7 @@ var UAKCore = (function () {
     anihubkey: 'AniHub змінив доступ до плеєрів'
   };
 
-  /** Noty text (without the "UAKino:" prefix) for an error { code } or { status, site }. */
+  /** Noty text (without the "RKino:" prefix) for an error { code } or { status, site }. */
   function errorText(e) {
     e = e || {};
     if (e.code && CODE_TEXT[e.code]) return CODE_TEXT[e.code];
@@ -801,8 +939,20 @@ var UAKCore = (function () {
     parsePlaylist: parsePlaylist,
     parseTitlePage: parseTitlePage,
     otherPlayers: otherPlayers,
+    parseUakinoRating: parseUakinoRating,
+    rateVoices: rateVoices,
+    ratingLabel: ratingLabel,
     orderVoices: orderVoices,
     voiceLabel: voiceLabel,
+    episodeMeta: episodeMeta,
+    tabLabel: tabLabel,
+    resumeTab: resumeTab,
+    nextEpisode: nextEpisode,
+    resumeEpisode: resumeEpisode,
+    voiceName: voiceName,
+    cardMeta: cardMeta,
+    watched: watched,
+    autoNext: autoNext,
     choiceKey: choiceKey,
     readChoices: readChoices,
     saveChoice: saveChoice,
@@ -824,6 +974,7 @@ var UAKCore = (function () {
     anihubTitles: anihubTitles,
     ANIHUB_PLAYERS: ANIHUB_PLAYERS,
     parseAnihubSources: parseAnihubSources,
+    parseAnihubRating: parseAnihubRating,
     hostOf: hostOf,
     urlHost: urlHost,
     rewriteHost: rewriteHost,

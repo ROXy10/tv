@@ -1,4 +1,4 @@
-/* UAKino Lite: Lampa glue (network, UI, settings, init). ES5 only. */
+/* RKino: Lampa glue (network, UI, settings, init). ES5 only. */
 (function (root, core) {
   'use strict';
 
@@ -10,6 +10,10 @@
     var KEYS = core.KEYS;
 
     // --- util ---
+
+    function jq() {
+      return env.$ || env.jQuery;
+    }
 
     function flag(key) {
       var v = Lampa.Storage.field(key);
@@ -23,7 +27,7 @@
     }
 
     function noty(text) {
-      Lampa.Noty.show('UAKino: ' + text);
+      Lampa.Noty.show('RKino: ' + text);
     }
 
     /** err callback that tags the error with its site for errorText. */
@@ -64,13 +68,14 @@
     /**
      * The single network seam: ok(body) with the raw text, err({status, message}); status 0 = network/timeout.
      * Returns the Lampa.Reguest so a cancel can clear() it (that silences callbacks, it does not abort).
+     * opts.quiet keeps a failure out of the debug Noty (the Voice rating, §4.7).
      */
     function request(url, opts, ok, err) {
       var proxied = netMode() === 'proxy';
       var r = core.buildRequest(url, opts, proxied ? devProxy() : '');
       var net = new Lampa.Reguest();
       function fail(e) {
-        logStep('request failed', e.status, e.message, url);
+        (opts && opts.quiet ? log : logStep)('request failed', e.status, e.message, url);
         err(e);
       }
       log('request', r.post ? 'POST' : 'GET', url);
@@ -90,7 +95,7 @@
 
     function addSettings() {
       var api = Lampa.SettingsApi;
-      api.addComponent({ component: 'uak', name: 'UAKino Lite', icon: ICON });
+      api.addComponent({ component: 'uak', name: 'RKino', icon: ICON });
       api.addParam({
         component: 'uak',
         // input needs values: '' or the settings screen throws on render.
@@ -105,7 +110,7 @@
       api.addParam({
         component: 'uak',
         param: { name: KEYS.debug, type: 'trigger', default: false },
-        field: { name: 'Режим налагодження', description: 'Кроки й статуси в Noty та console з префіксом UAK:' }
+        field: { name: 'Режим налагодження', description: 'Кроки й статуси в Noty (RKino:) і console (UAK:)' }
       });
     }
 
@@ -269,6 +274,53 @@
       return voices;
     }
 
+    // How long ready Voices wait for a late rating (§7); its request itself may run up to RATING_TIMEOUT.
+    var RATING_GRACE = 1500;
+    var RATING_TIMEOUT = 5000;
+
+    /**
+     * open(ok, err) and rate(ok(rating), err) run in parallel; ok gets the Voices rated (core.rateVoices).
+     * A failed, unparsable or late rating gives unrated Voices, console-only: the rating is optional, the Voices are not.
+     */
+    function withRating(open, rate, ok, err) {
+      var voices = null;
+      var rating = null;
+      var waiting = true;
+      var done = false;
+      var timer = null;
+      function finish() {
+        if (done || !voices || waiting) return;
+        done = true;
+        ok(core.rateVoices(voices, rating));
+      }
+      function settle(r, why) {
+        if (!waiting) return;
+        if (why) log('rating skipped:', why);
+        waiting = false;
+        rating = r;
+        env.clearTimeout(timer);
+        finish();
+      }
+      open(function (v) {
+        voices = v;
+        if (waiting) timer = env.setTimeout(function () { settle(null, 'timeout'); }, RATING_GRACE);
+        finish();
+      }, function (e) {
+        done = true;
+        env.clearTimeout(timer);
+        err(e);
+      });
+      // Not after an open that already failed: nothing would show it.
+      if (!done) rate(function (r) { settle(r, r ? '' : 'unknown format'); }, function (e) { settle(null, 'HTTP ' + e.status); });
+    }
+
+    /** A Source's open(title, ok, err): its openVoices and rate of the Title under withRating. */
+    function ratedOpen(openVoices, rate) {
+      return function (title, ok, err) {
+        withRating(function (ok, err) { openVoices(title, ok, err); }, function (ok, err) { rate(title, ok, err); }, ok, err);
+      };
+    }
+
     function makeUakino() {
       function searchPage(q, kind, ok, err) {
         var host = uakHost();
@@ -313,8 +365,17 @@
         step();
       }
 
+      // «Рейтинг озвучень» of the site's ShowVoiceStats(); without X-Requested-With it answers "error", without Origin 403.
+      function rate(title, ok, err) {
+        var host = uakHost();
+        srcRequest(host + '/engine/ajax/voice_statsr.php', { post: 'id=' + title.id + '&action=dostats', ajax: true, origin: host,
+          referer: core.rewriteHost(title.url, host), quiet: true, timeout: RATING_TIMEOUT }, function (html) {
+          ok(core.parseUakinoRating(html));
+        }, err);
+      }
+
       // playlists.php → on failure the Title page: player on it → xfield from data-xfname → ashdi iframe (§4.4).
-      function open(title, ok, err) {
+      function openVoices(title, ok, err) {
         var host = uakHost();
         var page = core.rewriteHost(title.url, host);
 
@@ -361,7 +422,7 @@
         playlist('playlist', titlePage);
       }
 
-      return { id: 'uakino', name: 'UAKino', search: search, open: open };
+      return { id: 'uakino', name: 'UAKino', search: search, open: ratedOpen(openVoices, rate) };
     }
 
     function makeAnihub() {
@@ -388,7 +449,15 @@
         step();
       }
 
-      function open(title, ok, err) {
+      // The site's per-Studio ★ and viewers (fetchDubRatings in its bundle), same key as episode-sources.
+      function rate(title, ok, err) {
+        srcRequest(core.ANIHUB_SITE + '/api/anime/' + title.id + '/dub-ratings',
+          { headers: { 'X-API-Key': core.anihubKey(new Date()) }, quiet: true, timeout: RATING_TIMEOUT }, function (body) {
+            ok(core.parseAnihubRating(body));
+          }, err);
+      }
+
+      function openVoices(title, ok, err) {
         var url = core.ANIHUB_SITE + '/api/anime/' + title.id + '/episode-sources';
         srcRequest(url, { headers: { 'X-API-Key': core.anihubKey(new Date()) } }, function (body) {
           var r = core.parseAnihubSources(body);
@@ -403,7 +472,7 @@
         });
       }
 
-      return { id: 'anihub', name: 'AniHub', search: search, open: open };
+      return { id: 'anihub', name: 'AniHub', search: search, open: ratedOpen(openVoices, rate) };
     }
 
     var SOURCES = { uakino: makeUakino(), anihub: makeAnihub() };
@@ -425,7 +494,8 @@
     }
 
     function saveChoice(ctx, voice) {
-      var value = { source: ctx.source.id, studio: voice.studio, player: voice.player, t: new Date().getTime() };
+      var value = { source: ctx.source.id, studio: voice.studio, player: voice.player, title: ctx.title && ctx.title.id,
+        t: new Date().getTime() };
       Lampa.Storage.set(KEYS.choices, core.saveChoice(choices(), core.choiceKey(ctx.card), value));
     }
 
@@ -438,7 +508,14 @@
 
     // The Програвач plays a playlist item as is, so each item carries its own title, card and timeline.
     function playItem(ctx, ep) {
-      return { title: core.cardNames(ctx.card)[0] + ' — ' + ep.title, card: ctx.card, timeline: timeline(ctx, ep) };
+      var item = { title: core.cardNames(ctx.card)[0] + ' — ' + ep.title, card: ctx.card, timeline: timeline(ctx, ep) };
+      // Lampa's Playlist falls back to season/episode when the url no longer matches (a quality switch).
+      var p = core.progressOf(ctx.card, ctx.title, ep);
+      if (p.season) {
+        item.season = p.season;
+        item.episode = p.episode;
+      }
+      return item;
     }
 
     function setStream(item, r) {
@@ -453,19 +530,27 @@
           setStream(item, r);
           call();
         }, function (e) {
-          logStep('lazy resolve failed', ep.title, e && (e.code || e.status));
+          log('lazy resolve failed', ep.title, e && (e.code || e.status));
+          noty(core.errorText(e));
           item.url = '';
           call();
         });
       };
     }
 
+    // Lampa core's own test for its external Програвач (player.js, f553640).
+    function externalPlayer() {
+      return Lampa.Platform.is('android') && Lampa.Storage.field('player') === 'android';
+    }
+
+    /** ctx.played(voice, ep, hash), if set, hears of an Episode sent to the external Програвач. */
     function playEpisode(ctx, voice, ep) {
       runTask(ctx.menu, function (ok, err) { ep.resolve(ok, err); }, function (r) {
         var data = playItem(ctx, ep);
+        var external = externalPlayer();
         setStream(data, r);
-        // The external Програвач sees only data.playlist (string urls), the built-in one also Player.playlist.
-        var list = voice.episodes.length > 1 ? voice.episodes.map(function (e) {
+        // The external Програвач drops lazy items, so it gets none rather than a stale list.
+        var list = voice.episodes.length > 1 && !external ? voice.episodes.map(function (e) {
           var item = playItem(ctx, e);
           if (e === ep) setStream(item, r);
           else item.url = lazyUrl(item, e);
@@ -474,6 +559,7 @@
         if (list) data.playlist = list;
         logStep('play', r.url);
         saveChoice(ctx, voice);
+        if (external && ctx.played) ctx.played(voice, ep, data.timeline.hash);
         Lampa.Player.play(data);
         if (list) Lampa.Player.playlist(list);
       });
@@ -491,39 +577,55 @@
       });
     }
 
-    function openTitle(ctx, title) {
+    // The rating is a subtitle, not part of the title: core Select drops an empty one, so unrated items look plain.
+    function voiceItem(v, selected) {
+      var item = { title: core.escapeHtml(core.voiceLabel(v)), voice: v, selected: selected };
+      if (v.rating) item.subtitle = core.escapeHtml(core.ratingLabel(v.rating));
+      return item;
+    }
+
+    // tabs: the Titles the Series screen offers (Seasons, a Franchise); a serial Card never reaches the Voice menu.
+    function openTitle(ctx, title, tabs) {
       runTask(ctx.menu, function (ok, err) { ctx.source.open(title, ok, err); }, function (voices) {
         ctx.title = title;
         voices = core.orderVoices(voices);
+        if (core.cardKind(ctx.card) === 'serial') {
+          return openScreen({ card: ctx.card, source: ctx.source, ids: ctx.ids, tabs: tabs || [title], title: title, voices: voices }, ctx.fromScreen);
+        }
         // As the first visible level a lone Voice still shows: it carries the Source switch (A2).
         if (voices.length === 1 && !ctx.menu.switchNext()) return chooseVoice(ctx, voices[0]);
         // Highlight only: Select focuses the first .selected item, the user still picks.
         var last = core.pickVoice(voices, savedChoice(ctx.card));
         ctx.menu.push({
           name: core.LEVEL.voice,
-          items: voices.map(function (v, i) {
-            return { title: core.escapeHtml(core.voiceLabel(v)), voice: v, selected: i === last };
-          }),
+          items: voices.map(function (v, i) { return voiceItem(v, i === last); }),
           select: function (item) { chooseVoice(ctx, item.voice); }
         });
       });
     }
 
-    // ids[0] is searched, ids[1] is offered by the switch; switching starts a fresh menu, so Back leads to the Card screen.
-    function openSource(card, ids, back) {
+    /**
+     * ids[0] is searched, ids[1] is offered by the switch; switching starts a fresh menu, so Back leads to the Card screen.
+     * fromScreen: the Series screen's Source button, whose screen stays on failure and is replaced on success (A11).
+     */
+    function openSource(card, ids, back, fromScreen) {
       var source = SOURCES[ids[0]];
-      var other = ids[1] && {
+      var other = ids[1] && !fromScreen && {
         title: '→ Шукати на ' + SOURCES[ids[1]].name,
         run: function () { openSource(card, [ids[1], ids[0]], back); }
       };
-      var ctx = { card: card, source: source, menu: makeMenu(back, source.name, other) };
+      var ctx = { card: card, source: source, ids: ids, fromScreen: !!fromScreen, menu: makeMenu(back, source.name, other) };
       logStep('open', source.id, card.id, core.cardNames(card)[0], netMode());
       runTask(ctx.menu, function (ok, err) { source.search(card, ok, err); }, function (titles, auto, level) {
         if (!titles.length) {
           noty(core.errorText({ code: 'notfound' }));
           return ctx.menu.reshow(true);
         }
-        if (auto) return openTitle(ctx, auto);
+        if (auto) return openTitle(ctx, auto, titles);
+        // Seasons and a Franchise are tabs, the last watched opens; a Тайтл level is an ambiguous search and stays a menu.
+        if (core.cardKind(card) === 'serial' && level !== core.LEVEL.title) {
+          return openTitle(ctx, titles[core.resumeTab(titles, savedChoice(card))], titles);
+        }
         ctx.menu.push({
           name: level || core.LEVEL.title,
           items: titles.map(function (t) { return { title: core.escapeHtml(t.label || core.titleLabel(t)), item: t }; }),
@@ -537,6 +639,300 @@
       openSource(card, cardSources(card), returnController());
     }
 
+    // --- Series screen (Екран Серій, §4.7): a Lampa activity for serial Cards ---
+
+    var SCREEN = 'uak_series';
+    // Episode cards a row; SCREEN_CSS sizes .uak-ep from it, and the remote's up from the grid relies on it.
+    var GRID_COLS = 4;
+    var AUTONEXT = 'uak_autonext';
+    var AUTONEXT_SECONDS = 5;
+    var EYE = '<svg class="uak-ep__eye" viewBox="0 0 24 24" fill="currentColor"><path d="M12 5C6 5 2 12 2 12s4 7 10 7 10-7 ' +
+      '10-7-4-7-10-7zm0 11a4 4 0 110-8 4 4 0 010 8z"/></svg>';
+    // Lampa stores the activity object as JSON, so the live data stays here, keyed by uak_screen.
+    var screens = {};
+    var screenSeq = 0;
+    var SCREENS_KEPT = 10;
+
+    /** data = { card, source, ids: Source ids as for openSource, tabs: [Title], title, voices: [Voice] in menu order }. */
+    function openScreen(data, replace) {
+      screenSeq++;
+      screens[screenSeq] = data;
+      delete screens[screenSeq - SCREENS_KEPT];
+      Lampa.Activity[replace ? 'replace' : 'push']({ url: '', title: core.cardNames(data.card)[0], component: SCREEN, card: data.card, uak_screen: screenSeq });
+    }
+
+    /** Lampa component (create/start/render/destroy): a tab per Title over the Episode cards of the current Voice. */
+    function SeriesScreen(object) {
+      var $ = jq();
+      var data = screens[object.uak_screen];
+      var html = $('<div class="uak-series"></div>');
+      var tabsRow = $('<div class="uak-series__tabs"></div>');
+      var grid = $('<div class="uak-series__grid"></div>');
+      var bar = $('<div class="uak-series__buttons"></div>');
+      var voiceBtn = button('voice');
+      // last: any element focused last (a button, tab or card); zone: where it is.
+      var last = null;
+      var lastCard = null;
+      // The card "where I stopped" in the grid shown, focused when nothing else was.
+      var resume = null;
+      var zone = 'grid';
+      // Voices of the tabs opened on this screen, by tab index; gone with the screen.
+      var opened = [];
+      var cur = -1;
+      var ctx = null;
+      var shown = null;
+      // The Episode last sent from here to the external Програвач, until its Timeline update comes back.
+      var pending = null;
+      var timer = null;
+      var notice = null;
+
+      function button(name) {
+        var el = $('<div class="uak-series__btn uak-series__btn--' + name + ' selector"></div>');
+        return el.on('hover:focus', function () { focused(el[0], 'buttons'); });
+      }
+
+      function focused(el, where) {
+        last = el;
+        zone = where;
+        if (where === 'grid') lastCard = el;
+      }
+
+      // Select hides itself before onSelect and onBack, so both hand the remote back to the screen.
+      function showVoiceSelect(ctx) {
+        var saved = core.pickVoice(ctx.voices, savedChoice(ctx.card));
+        Lampa.Select.show({
+          title: ctx.source.name + ' — ' + core.LEVEL.voice,
+          items: ctx.voices.map(function (v, i) { return voiceItem(v, i === saved); }),
+          onSelect: function (item) {
+            draw(ctx, item.voice);
+            last = voiceBtn[0];
+            Lampa.Controller.toggle('content');
+          },
+          onBack: function () { Lampa.Controller.toggle('content'); }
+        });
+      }
+
+      // Card data only: Api.img builds an image URL on the host Lampa already loads posters from.
+      function head(card, sourceName) {
+        var el = $('<div class="uak-series__head"><div class="uak-series__poster"></div><div class="uak-series__info">' +
+          '<div class="uak-series__title"></div><div class="uak-series__meta"></div><div class="uak-series__descr"></div></div></div>');
+        if (card.poster_path) el.find('.uak-series__poster').append($('<img>').attr('src', Lampa.Api.img(card.poster_path, 'w300')));
+        el.find('.uak-series__title').text(core.cardNames(card)[0]);
+        el.find('.uak-series__meta').text(core.cardMeta(card, sourceName));
+        el.find('.uak-series__descr').text(card.overview || '');
+        return el;
+      }
+
+      function draw(ctx, voice) {
+        if (last && $.contains(grid[0], last)) last = null;
+        lastCard = null;
+        shown = voice;
+        grid.empty();
+        voiceBtn.text(['Озвучка: ' + core.voiceName(voice), core.ratingLabel(voice.rating)].filter(Boolean).join(' · '));
+        var meta = core.episodeMeta(ctx.title, voice);
+        var backdrop = ctx.card.backdrop_path ? Lampa.Api.img(ctx.card.backdrop_path, 'w300') : '';
+        var percents = [];
+        voice.episodes.forEach(function (ep) {
+          var view = timeline(ctx, ep);
+          percents.push(view.percent);
+          var el = $('<div class="uak-ep selector"><div class="uak-ep__img"></div><div class="uak-ep__num"></div>' + EYE +
+            '<div class="uak-ep__body"><div class="uak-ep__name"></div><div class="uak-ep__meta"></div></div></div>');
+          el.attr('data-uak-hash', view.hash).toggleClass('uak-ep--watched', core.watched(view.percent));
+          if (backdrop) el.find('.uak-ep__img').css('background-image', 'url("' + backdrop + '")');
+          el.find('.uak-ep__num').text(ep.n);
+          el.find('.uak-ep__name').text(ep.title);
+          el.find('.uak-ep__meta').text(meta);
+          // Core Timeline.update redraws this bar by data-hash after the Програвач saves progress.
+          el.find('.uak-ep__body').append(Lampa.Timeline.render(view));
+          el.on('hover:focus', function () { focused(el[0], 'grid'); });
+          // A failure leaves the Noty; Loading.stop returns to this controller, so focus stays on the card.
+          el.on('hover:enter', function () { playEpisode(ctx, voice, ep); });
+          grid.append(el);
+        });
+        resume = grid.children()[voice.episodes.indexOf(core.resumeEpisode(voice, percents))];
+      }
+
+      // The bar redraws itself; the eye is ours.
+      function onTimeline(e) {
+        var d = (e && e.data) || {};
+        var percent = d.road && d.road.percent;
+        grid.find('.uak-ep[data-uak-hash="' + d.hash + '"]').toggleClass('uak-ep--watched', core.watched(percent));
+        if (!pending || d.hash !== pending.hash) return;
+        var p = pending;
+        pending = null;
+        var step = core.autoNext({
+          percent: percent,
+          // Another activity on top, or another Title or Voice on the grid, is not where the Episode was started.
+          active: Lampa.Activity.active() === object && cur === p.tab && shown === p.voice,
+          enabled: flag('playlist_next'),
+          voice: p.voice,
+          ep: p.ep,
+          tab: p.tab,
+          tabCount: data.tabs.length
+        });
+        if (step && step.next) countdown(p.voice, step.next);
+        else if (step) focusOn(tabsRow.children()[step.tab]);
+      }
+
+      function cardOf(voice, ep) {
+        return grid.children()[voice.episodes.indexOf(ep)];
+      }
+
+      function stopCountdown() {
+        env.clearTimeout(timer);
+        timer = null;
+        if (notice) notice.remove();
+        notice = null;
+      }
+
+      // Back and the arrows cancel with the focus on the next card; OK or the end of the count plays it.
+      function countdown(voice, ep) {
+        var left = AUTONEXT_SECONDS;
+        var card = cardOf(voice, ep);
+        notice = $('<div class="uak-autonext"><div class="uak-autonext__text"></div><div class="uak-autonext__name"></div>' +
+          '<div class="uak-autonext__hint">ОК — зараз, «Назад» — скасувати</div></div>');
+        notice.find('.uak-autonext__name').text(ep.title);
+        html.append(notice);
+        function cancel() {
+          stopCountdown();
+          Lampa.Controller.toggle('content');
+        }
+        // Loading.start saves the controller to return to, so 'content' goes first.
+        function go() {
+          cancel();
+          playEpisode(ctx, voice, ep);
+        }
+        function tick() {
+          if (Lampa.Activity.active() !== object) return stopCountdown();
+          if (!left) return go();
+          notice.find('.uak-autonext__text').text('Наступна Серія через ' + left + ' с');
+          left--;
+          timer = env.setTimeout(tick, 1000);
+        }
+        Lampa.Controller.add(AUTONEXT, {
+          toggle: function () {
+            Lampa.Controller.collectionSet(html);
+            focusOn(card);
+          },
+          enter: go,
+          back: cancel,
+          left: cancel,
+          right: cancel,
+          up: cancel,
+          down: cancel
+        });
+        Lampa.Controller.toggle(AUTONEXT);
+        tick();
+      }
+
+      // Arrows past the screen edge go where Lampa sends them from any content.
+      function move(dir, edge) {
+        if (env.Navigator.canmove(dir)) env.Navigator.move(dir);
+        else if (edge) Lampa.Controller.toggle(edge);
+      }
+
+      // A long row scrolls itself: Navigator moves focus but does not scroll an overflow box.
+      function scrollTo(el) {
+        var box = tabsRow[0];
+        box.scrollLeft = Math.max(0, el.offsetLeft - (box.clientWidth - el.offsetWidth) / 2);
+      }
+
+      // Voice on a tab change: the one shown, its Studio, the saved choice, else the first.
+      function show(i) {
+        var voices = opened[i];
+        cur = i;
+        ctx.title = data.tabs[i];
+        ctx.voices = voices;
+        tabsRow.children().removeClass('uak-tab--active').eq(i).addClass('uak-tab--active');
+        draw(ctx, voices[Math.max(0, core.pickVoice(voices, savedChoice(data.card), shown))]);
+      }
+
+      // The remote stays on the tab; the redrawn grid is handed to the Navigator.
+      function switchTab(i) {
+        show(i);
+        Lampa.Controller.collectionSet(html);
+      }
+
+      // A failure or cancel keeps the previous tab: runTask closes the loader and the Noty is its own.
+      function openTab(i) {
+        if (i === cur) return;
+        if (opened[i]) return switchTab(i);
+        runTask(ctx.menu, function (ok, err) { data.source.open(data.tabs[i], ok, err); }, function (voices) {
+          opened[i] = core.orderVoices(voices);
+          switchTab(i);
+        });
+      }
+
+      function drawTabs() {
+        data.tabs.forEach(function (t, i) {
+          var el = $('<div class="uak-tab selector"></div>').text(core.tabLabel(t));
+          el.on('hover:focus', function () {
+            focused(el[0], 'tabs');
+            scrollTo(el[0]);
+          });
+          el.on('hover:enter', function () { openTab(i); });
+          tabsRow.append(el);
+        });
+      }
+
+      this.create = function () {
+        // Restored after a restart, the screen has no data and stays empty.
+        if (!data) return;
+        ctx = { card: data.card, source: data.source, title: data.title, voices: data.voices, menu: { reshow: function () {} } };
+        ctx.played = function (voice, ep, hash) { pending = { hash: hash, voice: voice, ep: ep, tab: cur }; };
+        var ids = data.ids;
+        // Shown on the same rule as «→ Шукати на <інше>»: only when the Card has another Source.
+        if (ids[1]) {
+          bar.append(button('source').text('Джерело: ' + data.source.name).on('hover:enter', function () {
+            openSource(data.card, [ids[1], ids[0]], 'content', true);
+          }));
+        }
+        voiceBtn.on('hover:enter', function () { showVoiceSelect(ctx); });
+        drawTabs();
+        html.append(head(data.card, data.source.name), bar.append(voiceBtn), tabsRow, grid);
+        var i = data.tabs.indexOf(data.title);
+        opened[i] = data.voices;
+        show(i);
+        Lampa.Timeline.listener.follow('update', onTimeline);
+      };
+
+      function focusOn(el) {
+        Lampa.Controller.collectionFocus(el, html);
+      }
+
+      // Between the grid and the tabs the remote goes to the active tab and back to the card it left, not by geometry.
+      this.start = function () {
+        Lampa.Controller.add('content', {
+          toggle: function () {
+            Lampa.Controller.collectionSet(html);
+            // First visit: the Episode where I stopped, not the buttons above the grid.
+            focusOn(last || resume);
+          },
+          left: function () { move('left', 'menu'); },
+          right: function () { move('right'); },
+          up: function () {
+            if (zone === 'grid' && grid.children().index(lastCard) < GRID_COLS) focusOn(tabsRow.find('.uak-tab--active')[0]);
+            else move('up', 'head');
+          },
+          down: function () {
+            if (zone === 'tabs') focusOn(lastCard || resume);
+            else move('down');
+          },
+          back: function () { Lampa.Activity.backward(); }
+        });
+        Lampa.Controller.toggle('content');
+      };
+
+      this.pause = function () {};
+      this.stop = function () {};
+      this.render = function (js) { return js ? html[0] : html; };
+      this.destroy = function () {
+        Lampa.Timeline.listener.remove('update', onTimeline);
+        stopCountdown();
+        html.remove();
+      };
+    }
+
     // --- init ---
 
     function onButton(card) {
@@ -547,35 +943,106 @@
       openCard(card);
     }
 
-    var BUTTON_HTML = '<div class="full-start__button selector view--uak" data-subtitle="UAKino Lite">' +
-      ICON + '<span>UAKino</span></div>';
+    var BUTTON_HTML = '<div class="full-start__button selector view--uak" data-subtitle="на базі uakino і AniHub">' +
+      ICON + '<span>RKino</span></div>';
 
-    // In the current layout .view--torrent sits in the hidden list behind "Смотреть", so the button shows up there.
+    var FLAG_ICON = '<svg viewBox="0 0 24 16"><rect width="24" height="8" fill="#0057B7"/>' +
+      '<rect y="8" width="24" height="8" fill="#FFD700"/></svg>';
+    var FLAG_HTML = '<div class="full-start__button selector uak-flag">' + FLAG_ICON + '<span>RKino</span></div>';
+
+    /**
+     * The visible flag button opens the row of .full-start-new__buttons; the plain one goes after .view--torrent,
+     * which in the current layout sits in the hidden list behind "Смотреть", so it shows up there as an item.
+     */
     function addButton(e) {
       if (e.type !== 'complite') return;
       try {
+        var $ = jq();
         var root = e.object.activity.render();
-        if (root.find('.view--uak').length) return;
-        var btn = (env.$ || env.jQuery)(BUTTON_HTML);
         var card = e.data.movie;
-        btn.on('hover:enter', function () { onButton(card); });
-        var torrent = root.find('.view--torrent');
-        if (torrent.length) {
-          torrent.first().after(btn);
-          return;
+        var box = root.find('.full-start-new__buttons').first();
+        if (box.length && !box.data('uakFlag')) {
+          var flag = $(FLAG_HTML).data('uakOwn', true);
+          box.data('uakFlag', flag).prepend(flag.on('hover:enter', function () {
+            flag.data('uakOwn', true);
+            onButton(card);
+          }));
         }
-        var box = root.find('.full-start-new__buttons');
-        if (!box.length) box = root.find('.full-start__buttons');
-        box.first().append(btn);
+        if (root.find('.view--uak').length) return;
+        var btn = $(BUTTON_HTML).on('hover:enter', function () { onButton(card); });
+        var torrent = root.find('.view--torrent');
+        // Without .view--torrent the new layout already has the flag button; only the old one gets this.
+        if (torrent.length) torrent.first().after(btn);
+        else if (!box.length) root.find('.full-start__buttons').first().append(btn);
       } catch (err) {
         // Subscribe.send stops at the first throw, which would break other plugins' listeners.
         log('button failed', err && err.message);
       }
     }
 
+    /**
+     * Core re-prepends its priority button and focuses this.last || the first button on every full_start toggle (§4.9).
+     * Ours takes the focus back unless another button was pressed since: core's this.last never tracks ours.
+     */
+    function onToggle(e) {
+      if (e.name !== 'full_start') return;
+      try {
+        var root = Lampa.Activity.active().activity.render();
+        var box = root.find('.full-start-new__buttons').first();
+        var flag = box.data('uakFlag');
+        if (!flag) return;
+        // Core's priority copy of our own item already launches RKino; kept detached in case the priority moves.
+        if (box.find('.button--priority.view--uak').length) return void flag.detach();
+        if (box.children()[0] !== flag[0]) box.prepend(flag);
+        flag.siblings('.selector').each(function () {
+          var other = jq()(this);
+          if (other.data('uakSeen')) return;
+          other.data('uakSeen', true).on('hover:enter', function () { flag.data('uakOwn', false); });
+        });
+        if (flag.data('uakOwn')) Lampa.Controller.collectionFocus(flag[0], root);
+      } catch (err) {
+        log('button toggle failed', err && err.message);
+      }
+    }
+
+    // Core hides the label of unfocused row buttons with 0,3,1 specificity; ours is wide, so it outranks that.
+    var FLAG_CSS = '.full-start-new__buttons .full-start__button.uak-flag.selector span{display:inline}' +
+      '.full-start__button.uak-flag>svg{height:1em;border-radius:0.15em}';
+
+    var SCREEN_CSS = '.uak-series{padding:1.5em 2em}.uak-series__head{display:flex;margin-bottom:1.5em}' +
+      '.uak-series__poster{width:9em;flex-shrink:0;margin-right:1.5em}.uak-series__poster img{width:100%;border-radius:.5em}' +
+      '.uak-series__title{font-size:2.2em;font-weight:600}.uak-series__meta{opacity:.7;margin:.4em 0 .8em}' +
+      '.uak-series__descr{opacity:.8;line-height:1.4;max-height:5.6em;overflow:hidden}' +
+      '.uak-series__buttons{display:flex;margin-bottom:1em}' +
+      '.uak-series__btn{padding:.5em 1em;margin-right:.8em;border-radius:.4em;background:rgba(255,255,255,.1)}' +
+      '.uak-series__btn.focus{background:#fff;color:#000}' +
+      '.uak-series__tabs{position:relative;display:flex;overflow-x:auto;white-space:nowrap;margin-bottom:1em;scrollbar-width:none}' +
+      '.uak-series__tabs::-webkit-scrollbar{display:none}' +
+      '.uak-tab{flex-shrink:0;padding:.5em 1.1em;margin-right:.6em;border-radius:1em;background:rgba(255,255,255,.08)}' +
+      '.uak-tab--active{background:rgba(255,255,255,.25)}.uak-tab.focus{background:#fff;color:#000}' +
+      '.uak-series__grid{display:flex;flex-wrap:wrap;margin:0 -.5em}' +
+      '.uak-ep{position:relative;width:calc(' + 100 / GRID_COLS + '% - 1em);margin:.5em;border-radius:.6em;overflow:hidden;background:#1d1d1d}' +
+      '.uak-ep.focus{box-shadow:0 0 0 .25em #fff}' +
+      '.uak-ep__img{padding-top:56%;background-size:cover;background-position:center;opacity:.35}' +
+      '.uak-ep__num{position:absolute;top:.15em;left:.35em;font-size:3.4em;font-weight:700}' +
+      '.uak-ep__eye{position:absolute;top:.6em;right:.6em;width:1.6em;height:1.6em;display:none}' +
+      '.uak-ep--watched .uak-ep__eye{display:block}' +
+      '.uak-ep__body{position:absolute;left:0;right:0;bottom:0;padding:.6em .8em}' +
+      '.uak-ep__name{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.uak-ep__meta{opacity:.7;font-size:.85em}' +
+      '.uak-autonext{position:fixed;right:2em;bottom:2em;z-index:50;padding:1em 1.5em;border-radius:.6em;background:rgba(0,0,0,.85)}' +
+      '.uak-autonext__text{font-size:1.4em;font-weight:600}.uak-autonext__name{margin:.3em 0}.uak-autonext__hint{opacity:.6;font-size:.85em}';
+
+    function addStyle() {
+      var $ = jq();
+      if (!$('#uak-style').length) $('head').append($('<style id="uak-style"></style>').text(FLAG_CSS + SCREEN_CSS));
+    }
+
     function init() {
       addSettings();
+      addStyle();
+      Lampa.Component.add(SCREEN, SeriesScreen);
       Lampa.Listener.follow('full', addButton);
+      if (Lampa.Controller.listener) Lampa.Controller.listener.follow('toggle', onToggle);
     }
 
     function start() {

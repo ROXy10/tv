@@ -11,9 +11,17 @@ function subscribe() {
     },
     send: function (type, e) {
       (listeners[type] || []).slice().forEach(function (fn) { fn(e); });
-    }
+    },
+    remove: function (type, fn) {
+      var list = listeners[type] || [];
+      if (list.indexOf(fn) !== -1) list.splice(list.indexOf(fn), 1);
+    },
+    count: function (type) { return (listeners[type] || []).length; }
   };
 }
+
+// Stand-in for Lampa's geometric Navigator: left/right within a row, up/down to the row above / below.
+var GRID_COLS = 4;
 
 // Lampa Utils.hash (src/utils/utils.js).
 function lampaHash(input) {
@@ -32,12 +40,31 @@ function makeEnv(opts) {
   var dom = new JSDOM('<!doctype html><html><body></body></html>');
   var $ = jqueryFactory(dom.window);
   var store = Object.assign({}, opts.store);
-  var defaults = {};
-  var calls = { noty: [], components: [], params: [], net: [], log: [], loading: [], toggle: [], select: [], play: [], playlist: [] };
+  // Core params.js defaults; the plugin's own come from addParam.
+  var defaults = { player: 'inner', playlist_next: true };
+  // Controlled clock: env.setTimeout fires only from tick().
+  var timers = [];
+  var now = 0;
+  var timerSeq = 0;
+  var calls = { noty: [], components: [], params: [], net: [], rating: [], log: [], loading: [], toggle: [], select: [], play: [], playlist: [], focus: [] };
   var responses = [];
+  // Voice rating requests log to calls.rating and answer from their own queue, so flows that ignore the rating keep theirs.
+  var ratings = [];
+  var RATING_URL = /voice_statsr\.php|dub-ratings/;
+  var NO_RATING = { err: [{ status: 404, message: 'request error: no rating in this test' }] };
   var held = null;
   var controller = opts.controller || 'full_start';
   var cancel = null;
+  var focused = null;
+  var activeRoot = null;
+  var controllers = {};
+  var collection = [];
+  var components = {};
+  // The Card screen is the activity below everything the plugin pushes.
+  var activities = [{ component: 'full', activity: { render: function () { return activeRoot; } } }];
+  var views = Object.assign({}, opts.views);
+  calls.activity = [];
+  calls.navigator = [];
 
   function Reguest() {
     var live = true;
@@ -45,10 +72,11 @@ function makeEnv(opts) {
     this.clear = function () { live = false; };
     ['native', 'silent'].forEach(function (method) {
       self[method] = function (url, ok, err, post, params) {
-        calls.net.push({ method: method, url: url, post: post, params: params });
-        var r = responses.shift();
+        var rating = RATING_URL.test(url);
+        calls[rating ? 'rating' : 'net'].push({ method: method, url: url, post: post, params: params });
+        var r = rating ? ratings.shift() || NO_RATING : responses.shift();
         function fire() {
-          if (!live || !r) return;
+          if (!live || !r || r.never) return;
           if ('err' in r) err.apply(null, r.err);
           else ok(r.ok);
         }
@@ -57,6 +85,73 @@ function makeEnv(opts) {
       };
     });
   }
+
+  // Core Controller.focus: hover:focus on the element, which becomes the one OK acts on.
+  function focus(el) {
+    if (!el) return;
+    focused = el;
+    $(el).trigger('hover:focus');
+  }
+
+  // Core ActivitySlide: create() → render(true) into the slide → start() with a default 'content' controller.
+  function pushActivity(object) {
+    var Comp = components[object.component];
+    var comp = new Comp(object);
+    var slide = $('<div class="activity"><div class="activity__body"></div></div>');
+    comp.create();
+    slide.find('.activity__body').append(comp.render(true));
+    $('body').append(slide);
+    object.activity = { component: comp, render: function () { return slide; } };
+    activities.push(object);
+    startActivity(object);
+  }
+
+  function startActivity(object) {
+    Lampa.Controller.add('content', { back: function () { Lampa.Activity.backward(); } });
+    Lampa.Controller.toggle('content');
+    object.activity.component.start();
+  }
+
+  function destroyActivity(object) {
+    object.activity.component.destroy();
+    object.activity.render().remove();
+  }
+
+  // Selectors sharing a parent form a row; a *__grid parent wraps every GRID_COLS.
+  function rows() {
+    var out = [];
+    var prev = null;
+    collection.forEach(function (el) {
+      var p = el.parentNode;
+      var row = out[out.length - 1];
+      if (p !== prev || (/__grid\b/.test(p.className) && row.length === GRID_COLS)) out.push(row = []);
+      prev = p;
+      row.push(el);
+    });
+    return out;
+  }
+
+  function target(dir) {
+    var r = rows();
+    for (var y = 0; y < r.length; y++) {
+      var x = r[y].indexOf(focused);
+      if (x < 0) continue;
+      if (dir === 'left') return r[y][x - 1];
+      if (dir === 'right') return r[y][x + 1];
+      var row = r[y + (dir === 'up' ? -1 : 1)];
+      return row && row[Math.min(x, row.length - 1)];
+    }
+  }
+
+  var Navigator = {
+    canmove: function (dir) { return !!target(dir); },
+    move: function (dir) {
+      calls.navigator.push(dir);
+      var t = target(dir);
+      if (t) focus(t);
+    },
+    focus: focus
+  };
 
   var Lampa = {
     Listener: subscribe(),
@@ -76,9 +171,49 @@ function makeEnv(opts) {
       stop: function () { calls.loading.push('stop'); }
     },
     Controller: {
-      enabled: function () { return { name: controller }; },
-      toggle: function (n) { controller = n; calls.toggle.push(n); }
+      listener: subscribe(),
+      enabled: function () { return { name: controller, controller: controllers[controller] }; },
+      toggle: function (n) {
+        controller = n;
+        calls.toggle.push(n);
+        if (controllers[n] && controllers[n].toggle) controllers[n].toggle();
+      },
+      add: function (n, c) { controllers[n] = c; },
+      clear: function () { collection = []; focused = null; },
+      collectionSet: function (html) { collection = $(html).find('.selector').toArray(); },
+      // Core skips an invisible target; jsdom has no layout, so every element counts as visible.
+      collectionFocus: function (target, html) {
+        target = target && target.jquery ? target[0] : target;
+        if (!target && html) target = $(html).find('.selector').not('.hide')[0];
+        focused = target;
+        calls.focus.push(target);
+        if (target) $(target).trigger('hover:focus');
+      }
     },
+    Component: { add: function (n, c) { components[n] = c; } },
+    Activity: {
+      push: function (object) {
+        calls.activity.push({ type: 'push', object: object });
+        pushActivity(object);
+      },
+      replace: function (r) {
+        var cur = activities.pop();
+        destroyActivity(cur);
+        var object = Object.assign({}, cur, r);
+        delete object.activity;
+        calls.activity.push({ type: 'replace', object: object });
+        pushActivity(object);
+      },
+      backward: function () {
+        calls.activity.push({ type: 'backward' });
+        if (activities.length === 1) return;
+        destroyActivity(activities.pop());
+        if (activities.length > 1) startActivity(activities[activities.length - 1]);
+        else Lampa.Controller.toggle('full_start');
+      },
+      active: function () { return activities[activities.length - 1]; }
+    },
+    Api: { img: function (path, size) { return 'https://image.tmdb.test/t/p/' + (size || 'w200') + path; } },
     Select: { show: function (o) { controller = 'select'; calls.select.push(o); } },
     Player: {
       play: function (d) { calls.play.push(d); },
@@ -86,9 +221,20 @@ function makeEnv(opts) {
     },
     // opts.views = { <hash>: { percent, time, duration } } stands in for Storage 'file_view'.
     Timeline: {
+      listener: subscribe(),
       view: function (hash) {
-        var v = (opts.views || {})[hash] || {};
-        return { hash: hash, percent: v.percent || 0, time: v.time || 0, duration: v.duration || 0, handler: function () {} };
+        var v = views[hash] || {};
+        return { hash: hash, percent: v.percent || 0, time: v.time || 0, duration: v.duration || 0, handler: function (percent, time, duration) {
+          Lampa.Timeline.update({ hash: hash, percent: percent, time: time, duration: duration });
+        } };
+      },
+      // As core: store, redraw every bar with the hash, then tell the listener.
+      update: function (params) {
+        var road = { percent: params.percent, time: params.time || 0, duration: params.duration || 0 };
+        views[params.hash] = road;
+        var line = $('.time-line[data-hash="' + params.hash + '"]').toggleClass('hide', !params.percent);
+        line.children().css({ width: params.percent + '%' });
+        Lampa.Timeline.listener.send('update', { data: { hash: params.hash, road: road } });
       },
       render: function (view) {
         return $('<div class="time-line" data-hash="' + view.hash + '"><div style="width:' + view.percent + '%"></div></div>');
@@ -101,10 +247,38 @@ function makeEnv(opts) {
   var env = {
     Lampa: Lampa,
     $: $,
+    Navigator: Navigator,
     appready: opts.appready !== false,
+    setTimeout: function (fn, ms) {
+      timers.push({ id: ++timerSeq, at: now + (ms || 0), fn: fn });
+      return timerSeq;
+    },
+    clearTimeout: function (id) {
+      timers = timers.filter(function (t) { return t.id !== id; });
+    },
     console: { log: function () { calls.log.push(Array.prototype.slice.call(arguments)); } }
   };
   if (opts.androidJS !== false && (opts.platform || 'android') === 'android') env.AndroidJS = {};
+
+  // Core buttons.js onPriorityButton: drops every .button--priority, prepends a fresh clone.
+  function groupButtons(screen) {
+    if (!screen.priority) return;
+    var btn = screen.root.find('.buttons--container > .full-start__button' + screen.priority);
+    var cont = screen.root.find('.full-start-new__buttons');
+    cont.find('.button--priority').remove();
+    var clon = btn.clone().addClass('button--priority').removeClass('view--torrent');
+    clon.on('hover:enter', function () { btn.trigger('hover:enter'); });
+    cont.prepend(clon);
+  }
+
+  // Core start.js toggle(): groupButtons, focus this.last or the first selector, then Controller.listener 'toggle'.
+  function toggleCard(screen) {
+    activeRoot = screen.root;
+    controller = 'full_start';
+    groupButtons(screen);
+    Lampa.Controller.collectionFocus(screen.last || screen.root.find('.selector').not('.hide').first()[0]);
+    Lampa.Controller.listener.send('toggle', { name: 'full_start' });
+  }
 
   return {
     env: env,
@@ -113,6 +287,8 @@ function makeEnv(opts) {
     calls: calls,
     store: store,
     respond: function (r) { responses.push(r); },
+    // Answer of the next Voice rating request; none queued → 404. { never: true } stays silent like a hung request.
+    rate: function (r) { ratings.push(r); },
     // Requests made after hold() answer only on release(), like a slow network.
     hold: function () { held = []; },
     release: function () {
@@ -122,6 +298,17 @@ function makeEnv(opts) {
     },
     cancelLoading: function () { cancel(); },
     lastSelect: function () { return calls.select[calls.select.length - 1]; },
+    // Root of the active activity the plugin pushed, or null on the Card screen.
+    screen: function () {
+      return activities.length > 1 ? activities[activities.length - 1].activity.render() : null;
+    },
+    activeComponent: function () { return activities[activities.length - 1].component; },
+    // A remote key on the active controller; OK without an own enter handler fires hover:enter like core.
+    key: function (name) {
+      var c = controllers[controller] || {};
+      if (name === 'enter' && !c.enter) return focused && $(focused).trigger('hover:enter');
+      if (typeof c[name] === 'function') c[name]();
+    },
     // Card-screen root in the current `full_start_new` layout.
     cardRoot: function (html) {
       return $(html || '<div class="full-start-new">' +
@@ -135,7 +322,42 @@ function makeEnv(opts) {
         object: { activity: { render: function () { return root; } } },
         data: { movie: movie || { id: 1, title: 'Дюна' } }
       });
-    }
+    },
+    /**
+     * Card screen opened the way core full.js does it: complite, groupButtons, then the full_start toggle.
+     * opts.priority = selector of the .buttons--container button saved as full_btn_priority.
+     */
+    showCard: function (root, movie, opts) {
+      var screen = { root: root, last: null, priority: (opts || {}).priority };
+      // Start.create() tracks this.last only on row buttons that exist before complite.
+      root.find('.full-start-new__buttons .selector').on('hover:focus hover:enter', function () { screen.last = this; });
+      activeRoot = root;
+      this.openCard(root, movie);
+      groupButtons(screen);
+      toggleCard(screen);
+      return screen;
+    },
+    // Return to the Card screen (after Select, loader or Програвач): the full_start toggle again.
+    backToCard: function (screen) { toggleCard(screen); },
+    // Advances the clock by ms, firing due timers in time order, including ones they set.
+    tick: function (ms) {
+      var end = now + ms;
+      for (;;) {
+        var due = timers.filter(function (t) { return t.at <= end; }).sort(function (a, b) { return a.at - b.at || a.id - b.id; })[0];
+        if (!due) break;
+        timers.splice(timers.indexOf(due), 1);
+        now = due.at;
+        due.fn();
+      }
+      now = end;
+    },
+    timers: function () { return timers.length; },
+    // As core android.js timeCall after the external Програвач closes: the handler of the last play's timeline.
+    returnFromPlayer: function (percent) {
+      var data = calls.play[calls.play.length - 1];
+      data.timeline.handler(percent, percent * 30, 3000);
+    },
+    focused: function () { return focused; }
   };
 }
 

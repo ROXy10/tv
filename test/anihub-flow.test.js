@@ -62,29 +62,46 @@ function sources(groups) {
 var FILM_SOURCES = sources([{ studio_name: 'Amanogawa', display_name: 'Amanogawa', studio_slug: 'amanogawa', voice_type: null,
   season_number: 1, episodes: [{ episode_number: 1, display_episode_number: 1, title: 'Серія 1', url: 'https://ashdi.vip/vod/77' }] }]);
 
-test('A1: anime → "AniHub — Тайтл" by IMDb, switch item first → Studio · ashdi → Серія → Player', function () {
-  var h = boot();
-  h.respond({ ok: fixture('anihub-search-imdb-frieren.json') });
-  press(h, FRIEREN);
-  assert.equal(h.calls.net[0].url, 'https://api.anihub.in.ua/anime?imdb_id=tt22248376&page_size=20');
-  var menu = h.lastSelect();
-  assert.equal(menu.title, 'AniHub — Тайтл');
-  assert.deepEqual(titles(menu), [TO_UAKINO, 'Фрірен, що проводжає в останню путь · TV · 2023',
-    'Фрірен, що проводжає в останню путь: Сезон 2 · TV · 2026']);
+function cards(h) {
+  return h.screen().find('.uak-ep');
+}
 
-  h.respond({ ok: fixture('anihub-episode-sources.json') });
-  pick(h, 'Фрірен, що проводжає в останню путь · TV · 2023');
+function shownVoice(h) {
+  return cards(h).first().find('.uak-ep__meta').text();
+}
+
+// Remote: from the first card right (n − 1) times, then OK.
+function enter(h, n) {
+  for (var i = 1; i < n; i++) h.key('right');
+  h.key('enter');
+}
+
+function choice(studio, player) {
+  return { store: { uak_choices: { tv_209867: { source: 'anihub', studio: studio, player: player, t: 1 } } } };
+}
+
+// Frieren by IMDb: the Franchise (S1 2023, S2 2026) → the Series screen on its first Title.
+function openFrieren(h, sources) {
+  h.respond({ ok: fixture('anihub-search-imdb-frieren.json') });
+  h.respond({ ok: sources || fixture('anihub-episode-sources.json') });
+  press(h, FRIEREN);
+}
+
+test('A1: anime by IMDb → the Franchise opens the Series screen on its first Title → OK → ashdi → Player', function () {
+  var h = boot(choice('inari', 'ashdi'));
+  openFrieren(h);
+  assert.equal(h.calls.net[0].url, 'https://api.anihub.in.ua/anime?imdb_id=tt22248376&page_size=20');
   var req = h.calls.net[1];
   assert.equal(req.url, 'https://anihub.in.ua/api/anime/4802/episode-sources');
   assert.match(req.params.headers['X-API-Key'], /^[0-9a-f]{64}$/);
-  assert.equal(h.lastSelect().title, 'AniHub — Озвучка');
-  assert.equal(titles(h.lastSelect())[0], 'FanVoxUA · ashdi');
+  assert.deepEqual(h.calls.select, [], 'a Franchise is not an ambiguous Тайтл menu');
+  assert.equal(h.activeComponent(), 'uak_series');
+  assert.equal(h.screen().find('.uak-series__meta').text(), '葬送のフリーレン · 2023 · AniHub');
+  assert.equal(cards(h).length, 28);
+  assert.equal(shownVoice(h), 'Сезон 1 • Inari · ashdi');
 
-  pick(h, 'Inari · ashdi');
-  assert.equal(h.lastSelect().title, 'AniHub — Серія');
-  assert.equal(h.lastSelect().items.length, 28);
   h.respond({ ok: fixture('ashdi-serial.html') });
-  pick(h, 'Серія 1');
+  enter(h, 1);
   assert.equal(h.calls.net[2].url, 'https://ashdi.vip/vod/104218');
   assert.equal(h.calls.net[2].params.headers.Referer, 'https://anihub.in.ua/');
   assert.equal(h.calls.play.length, 1);
@@ -97,31 +114,31 @@ var FENIX_STREAM = 'https://media.fenixplay.xyz/anime/friren-shcho-provodzhaye-v
   '52cbdbc6e4284bc0b65a2c0bf64edbe5_stream_1/retimed/62bae0ba-0d96-4486-9ab2-6bba6b6e5fde/master.m3u8' +
   '?v=62bae0ba-0d96-4486-9ab2-6bba6b6e5fde&token=eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.';
 
+// The screen of Frieren S1 with the saved Voice Amanogawa · fenix.
 function toFenixEpisodes(h) {
-  h.respond({ ok: fixture('anihub-search-imdb-frieren.json') });
-  press(h, FRIEREN);
-  h.respond({ ok: fixture('anihub-episode-sources.json') });
-  pick(h, 'Фрірен, що проводжає в останню путь · TV · 2023');
+  openFrieren(h);
+  assert.equal(shownVoice(h), 'Сезон 1 • Amanogawa · fenix');
 }
 
-test('A1 fenix: the Voice menu has «Студія · fenix» items, English and Оригінал at the end as original', function () {
+test('A1: without a saved choice the screen shows the first Voice in menu order, a Ukrainian ashdi one', function () {
   var h = boot();
-  toFenixEpisodes(h);
-  assert.deepEqual(titles(h.lastSelect()), ['FanVoxUA · ashdi', 'Inari · ashdi', 'Amanogawa · ashdi', 'FutaShine · ashdi',
-    'Glass Moon · ashdi', 'Рідний голос · ashdi', 'Amanogawa · fenix', 'FanVoxUa · fenix', 'Glass Moon · fenix',
-    'Inari Dub · fenix', 'Рідний голос · fenix', 'Субтитри · Рідний голос · ashdi · оригінал / субтитри',
-    'English · fenix · оригінал / субтитри', 'Оригінал · fenix · оригінал / субтитри']);
+  openFrieren(h);
+  assert.equal(shownVoice(h), 'Сезон 1 • FanVoxUA · ashdi');
+});
+
+test('A1 fenix: the same Studio saved in another Player shows that Studio («Студія · fenix» → its ashdi Voice)', function () {
+  var h = boot(choice('amanogawa', 'moonanime'));
+  openFrieren(h);
+  assert.equal(shownVoice(h), 'Сезон 1 • Amanogawa · ashdi');
 });
 
 test('A6: fenix plays via the vod page tokens and the episode API; neighbours resolve lazily', function () {
-  var h = boot();
+  var h = boot(choice('amanogawa', 'fenix'));
   toFenixEpisodes(h);
-  pick(h, 'Amanogawa · fenix');
-  assert.equal(h.lastSelect().title, 'AniHub — Серія');
-  assert.equal(h.lastSelect().items[0].title, 'Кінець пригоди');
+  assert.equal(cards(h).first().find('.uak-ep__name').text(), 'Кінець пригоди');
   h.respond({ ok: fixture('fenix-player.html') });
   h.respond({ ok: fixture('fenix-episode.json') });
-  pick(h, 'Кінець пригоди');
+  enter(h, 1);
   var page = h.calls.net[2];
   var api = h.calls.net[3];
   assert.match(page.url, /^https:\/\/fenixplay\.xyz\/vod\/eyJ0Ijoidm9kIiwicyI6ImZyaXJlbi1/);
@@ -148,62 +165,54 @@ test('A6: fenix plays via the vod page tokens and the episode API; neighbours re
   assert.equal(next.url.indexOf(FENIX_STREAM), 0);
 });
 
-test('429 from fenix → "ліміт серій" Noty, the Episode menu again', function () {
-  var h = boot();
+test('429 from fenix → "ліміт серій" Noty, the screen stays with no Player', function () {
+  var h = boot(choice('amanogawa', 'fenix'));
   toFenixEpisodes(h);
-  pick(h, 'Amanogawa · fenix');
   h.respond({ ok: fixture('fenix-player.html') });
   h.respond({ err: [{ status: 429, message: 'request error: 429' }] });
-  pick(h, 'Кінець пригоди');
-  assert.deepEqual(h.calls.noty, ['UAKino: fenix: ліміт серій, спробуйте пізніше або інший плеєр']);
-  assert.equal(h.lastSelect().title, 'AniHub — Серія');
+  enter(h, 1);
+  assert.deepEqual(h.calls.noty, ['RKino: fenix: ліміт серій, спробуйте пізніше або інший плеєр']);
+  assert.equal(h.activeComponent(), 'uak_series');
   assert.equal(h.calls.play.length, 0);
   loaderBalanced(h);
 });
 
 test('a fenix page without tokens → "посилання на відео не знайдено", no API call', function () {
-  var h = boot();
+  var h = boot(choice('amanogawa', 'fenix'));
   toFenixEpisodes(h);
-  pick(h, 'Amanogawa · fenix');
   h.respond({ ok: '<html><body>Episode is unavailable</body></html>' });
-  pick(h, 'Кінець пригоди');
-  assert.deepEqual(h.calls.noty, ['UAKino: посилання на відео не знайдено']);
+  enter(h, 1);
+  assert.deepEqual(h.calls.noty, ['RKino: посилання на відео не знайдено']);
   assert.equal(h.calls.net.length, 3);
   assert.equal(h.calls.play.length, 0);
 });
 
 test('an episode API answer without hls_master_url → "посилання на відео не знайдено"', function () {
-  var h = boot();
+  var h = boot(choice('amanogawa', 'fenix'));
   toFenixEpisodes(h);
-  pick(h, 'Amanogawa · fenix');
   h.respond({ ok: fixture('fenix-player.html') });
   h.respond({ ok: '{"episode":{}}' });
-  pick(h, 'Кінець пригоди');
-  assert.deepEqual(h.calls.noty, ['UAKino: посилання на відео не знайдено']);
+  enter(h, 1);
+  assert.deepEqual(h.calls.noty, ['RKino: посилання на відео не знайдено']);
 });
 
 test('a non-JSON 200 from the episode API → "посилання на відео не знайдено", not the network text', function () {
-  var h = boot();
+  var h = boot(choice('amanogawa', 'fenix'));
   toFenixEpisodes(h);
-  pick(h, 'Amanogawa · fenix');
   h.respond({ ok: fixture('fenix-player.html') });
   h.respond({ ok: '<html><body>Bad Gateway</body></html>' });
-  pick(h, 'Кінець пригоди');
-  assert.deepEqual(h.calls.noty, ['UAKino: посилання на відео не знайдено']);
+  enter(h, 1);
+  assert.deepEqual(h.calls.noty, ['RKino: посилання на відео не знайдено']);
   loaderBalanced(h);
 });
 
 test('an AniHub Season hashes progress with its season_number from episode-sources', function () {
-  var h = boot();
-  h.respond({ ok: fixture('anihub-search-imdb-frieren.json') });
-  press(h, FRIEREN);
+  var h = boot(choice('inari', 'ashdi'));
   var body = JSON.parse(fixture('anihub-episode-sources.json'));
   body.statistics.season_number = 2;
-  h.respond({ ok: JSON.stringify(body) });
-  pick(h, 'Фрірен, що проводжає в останню путь: Сезон 2 · TV · 2026');
-  pick(h, 'Inari · ashdi');
-  var item = h.lastSelect().items[2];
-  assert.equal(item.timeline.hash, makeEnv.hash('23葬送のフリーレン'));
+  openFrieren(h, JSON.stringify(body));
+  assert.equal(shownVoice(h), 'Сезон 2 • Inari · ashdi');
+  assert.equal(cards(h).eq(2).find('.time-line').attr('data-hash'), makeEnv.hash('23葬送のフリーレン'));
 });
 
 test('A2: an anime film auto-selects the movie entry and shows the one-item Voice menu with the switch', function () {
@@ -226,7 +235,7 @@ test('§6: an AniHub link off the Player host is never requested and is logged u
     { episode_number: 1, url: 'https://evil.example/vod/77' }] }]) });
   press(h, YOUR_NAME);
   assert.deepEqual(h.calls.noty.filter(function (t) { return /не знайдено/.test(t); }),
-    ['UAKino: посилання на відео не знайдено']);
+    ['RKino: посилання на відео не знайдено']);
   assert.equal(h.calls.net.length, 2);
   assert.ok(h.calls.log.some(function (args) {
     return args.join(' ') === 'UAK: skipped: player not supported https://evil.example/vod/77';
@@ -241,7 +250,7 @@ test('A4 + A11: not on AniHub → switch to UAKino replaces the stack; Back → 
   assert.equal(h.calls.net[0].url, 'https://api.anihub.in.ua/anime?search=Dune%3A%20Part%20Two&page_size=20');
   assert.equal(h.calls.net[1].url,
     'https://api.anihub.in.ua/anime?search=' + encodeURIComponent('Дюна: Частина друга') + '&page_size=20');
-  assert.deepEqual(h.calls.noty, ['UAKino: нічого не знайдено']);
+  assert.deepEqual(h.calls.noty, ['RKino: нічого не знайдено']);
   assert.equal(h.lastSelect().title, 'AniHub — Тайтл');
   assert.deepEqual(titles(h.lastSelect()), [TO_UAKINO]);
 
@@ -372,20 +381,21 @@ test('A7: 429 from AniHub → rate-limit Noty, the switch item stays', function 
   var h = boot();
   h.respond({ err: [{ status: 429, message: 'request error: 429' }] });
   press(h, FRIEREN);
-  assert.deepEqual(h.calls.noty, ['UAKino: AniHub: забагато запитів, спробуйте за хвилину']);
+  assert.deepEqual(h.calls.noty, ['RKino: AniHub: забагато запитів, спробуйте за хвилину']);
   assert.deepEqual(titles(h.lastSelect()), [TO_UAKINO]);
   loaderBalanced(h);
 });
 
-test('404 from episode-sources → "AniHub змінив доступ до плеєрів", Title menu again', function () {
+test('404 from episode-sources before the screen → "AniHub змінив доступ до плеєрів", the switch item, no screen', function () {
   var h = boot();
   h.respond({ ok: fixture('anihub-search-imdb-frieren.json') });
-  press(h, FRIEREN);
   h.respond({ err: [{ status: 404, message: 'request error: 404' }] });
-  pick(h, 'Фрірен, що проводжає в останню путь · TV · 2023');
-  assert.deepEqual(h.calls.noty, ['UAKino: AniHub змінив доступ до плеєрів']);
+  press(h, FRIEREN);
+  assert.deepEqual(h.calls.noty, ['RKino: AniHub змінив доступ до плеєрів']);
+  assert.equal(h.activeComponent(), 'full');
   assert.equal(h.lastSelect().title, 'AniHub — Тайтл');
-  assert.equal(titles(h.lastSelect())[0], TO_UAKINO);
+  assert.deepEqual(titles(h.lastSelect()), [TO_UAKINO]);
+  loaderBalanced(h);
 });
 
 test('A9: an auto-selected Title only in moonanime → "посилання на відео не знайдено" + the switch item', function () {
@@ -393,26 +403,27 @@ test('A9: an auto-selected Title only in moonanime → "посилання на 
   h.respond({ ok: fixture('anihub-search-imdb-your-name.json') });
   h.respond({ ok: JSON.stringify({ ashdi: [], fenix: [], moonanime: [{ studio_name: 'X', episodes: [{ episode_number: 1 }] }] }) });
   press(h, YOUR_NAME);
-  assert.deepEqual(h.calls.noty, ['UAKino: посилання на відео не знайдено']);
+  assert.deepEqual(h.calls.noty, ['RKino: посилання на відео не знайдено']);
   assert.deepEqual(titles(h.lastSelect()), [TO_UAKINO]);
   h.lastSelect().onBack();
   assert.deepEqual(h.calls.toggle, ['full_start']);
 });
 
-test('§7: at most 4 AniHub requests per watch (IMDb empty → original → Ukrainian → episode-sources)', function () {
+test('§7: at most 5 AniHub requests per watch (IMDb empty → original → Ukrainian → episode-sources + dub-ratings)', function () {
   var h = boot();
   var card = Object.assign({}, FRIEREN, { original_name: 'Sousou no Frieren' });
   h.respond({ ok: EMPTY_ANIHUB });
   h.respond({ ok: EMPTY_ANIHUB });
   h.respond({ ok: fixture('anihub-search-name-frieren.json') });
-  press(h, card);
-  assert.equal(h.lastSelect().title, 'AniHub — Тайтл');
   h.respond({ ok: fixture('anihub-episode-sources.json') });
-  pick(h, 'Фрірен, що проводжає в останню путь · TV · 2023');
-  pick(h, 'Inari · ashdi');
+  h.rate({ ok: fixture('anihub-dub-ratings.json') });
+  press(h, card);
+  assert.equal(h.activeComponent(), 'uak_series');
   h.respond({ ok: fixture('ashdi-serial.html') });
-  pick(h, 'Серія 3');
-  assert.equal(anihubCalls(h).length, 4);
+  enter(h, 3);
+  var all = anihubCalls(h).concat(h.calls.rating);
+  assert.equal(all.length, 5);
+  assert.ok(all.every(function (c) { return /anihub\.in\.ua/.test(c.url); }));
   assert.equal(h.calls.play.length, 1);
 });
 
@@ -421,6 +432,7 @@ test('a name search that finds the Title skips the Ukrainian query', function ()
   var card = Object.assign({}, FRIEREN, { original_name: 'Sousou no Frieren', external_ids: {} });
   h.respond({ ok: fixture('anihub-search-name-frieren.json') });
   press(h, card);
-  assert.equal(anihubCalls(h).length, 1);
+  var searches = anihubCalls(h).filter(function (c) { return /\/anime\?/.test(c.url); });
+  assert.equal(searches.length, 1);
   assert.equal(h.calls.net[0].url, 'https://api.anihub.in.ua/anime?search=Sousou%20no%20Frieren&page_size=20');
 });

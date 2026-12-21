@@ -108,6 +108,25 @@ test('pickVoice: no saved choice or no match → -1 (nothing is picked)', functi
   assert.equal(core.pickVoice(voices, { studio: '', player: 'ashdi', t: 1 }), -1);
 });
 
+var SAVED_KINO = { source: 'anihub', studio: 'кіно', player: 'ashdi', t: 1 };
+
+test('pickVoice on a tab change: the current Voice wins over the saved choice', function () {
+  var voices = [v('Кіно'), v('Inari', 'fenix'), v('Inari')];
+  assert.equal(core.pickVoice(voices, SAVED_KINO, v('Inari', 'ashdi')), 2);
+});
+
+test('pickVoice on a tab change: no current Voice → its Studio in another Player, still before the saved choice', function () {
+  var voices = [v('Кіно'), v('Inari', 'fenix')];
+  assert.equal(core.pickVoice(voices, SAVED_KINO, v('Inari', 'ashdi')), 1);
+});
+
+test('pickVoice on a tab change: no current Studio → the saved choice, else -1 (the first)', function () {
+  var voices = [v('Amanogawa'), v('Кіно (1-8)')];
+  assert.equal(core.pickVoice(voices, SAVED_KINO, v('Inari')), 1);
+  assert.equal(core.pickVoice(voices, undefined, v('Inari')), -1);
+  assert.equal(core.pickVoice(voices, { studio: 'baibakotv', player: 'ashdi', t: 1 }, v('Inari')), -1);
+});
+
 test('orderSources: the saved Source goes first when it is available', function () {
   assert.deepEqual(core.orderSources(['anihub', 'uakino'], { source: 'uakino', studio: 'x', player: 'ashdi', t: 1 }),
     ['uakino', 'anihub']);
