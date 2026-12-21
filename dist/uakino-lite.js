@@ -655,9 +655,13 @@ if (typeof module !== 'undefined' && module.exports) module.exports = UAKCore;
 
     // --- util ---
 
-    function debugOn() {
-      var v = Lampa.Storage.field(KEYS.debug);
+    function flag(key) {
+      var v = Lampa.Storage.field(key);
       return v === true || v === 'true';
+    }
+
+    function debugOn() {
+      return flag(KEYS.debug);
     }
 
     function log() {
@@ -786,14 +790,25 @@ if (typeof module !== 'undefined' && module.exports) module.exports = UAKCore;
         finish();
         log('failed', e && e.status, e && (e.code || e.message));
         noty(core.errorText(e));
-        menu.reshow();
+        menu.reshow(true);
       });
     }
 
     // --- menu: own level stack, since Select hides itself before onSelect ---
 
-    function makeMenu(back, sourceName) {
+    /** other = { title, run } puts the Source switch atop the first visible level (§4.7). */
+    function makeMenu(back, sourceName, other) {
       var stack = [];
+      function withSwitch(level) {
+        return {
+          name: level.name,
+          items: [{ title: core.escapeHtml(other.title), uakSwitch: true }].concat(level.items),
+          select: function (item) {
+            if (item.uakSwitch) other.run();
+            else level.select(item);
+          }
+        };
+      }
       function show(level) {
         Lampa.Select.show({
           title: sourceName + ' — ' + level.name,
@@ -808,13 +823,18 @@ if (typeof module !== 'undefined' && module.exports) module.exports = UAKCore;
       var menu = {
         /** level = { name, items: [{ title }], select(item) }; items' titles must be HTML-escaped. */
         push: function (level) {
+          if (!stack.length && other) level = withSwitch(level);
           stack.push(level);
           show(level);
         },
-        reshow: function () {
+        /** After an error with no level yet, the switch alone stays reachable (§4.9). */
+        reshow: function (failed) {
           if (stack.length) show(stack[stack.length - 1]);
+          else if (failed && other) menu.push({ name: 'Тайтл', items: [], select: function () {} });
           else Lampa.Controller.toggle(back);
-        }
+        },
+        empty: function () { return !stack.length; },
+        other: other
       };
       return menu;
     }
@@ -922,10 +942,72 @@ if (typeof module !== 'undefined' && module.exports) module.exports = UAKCore;
         }, uakErr(err));
       }
 
-      return { name: 'UAKino', search: search, open: open };
+      return { id: 'uakino', name: 'UAKino', search: search, open: open };
     }
 
-    var SOURCES = { uakino: makeUakino() };
+    function makeAnihub() {
+      function aniErr(err) {
+        return function (e) {
+          e.site = 'anihub';
+          err(e);
+        };
+      }
+
+      // IMDb first, then the original and the Ukrainian name; the first query with Titles wins (≤ 3 requests).
+      function search(card, ok, err) {
+        var names = core.cardNames(card);
+        var imdb = core.anihubImdb(card);
+        var queries = [];
+        if (imdb) queries.push({ q: 'imdb_id=' + encodeURIComponent(imdb), byName: false });
+        if (names[1]) queries.push({ q: 'search=' + encodeURIComponent(names[1]), byName: true });
+        if (names[0] && core.norm(names[0]) !== core.norm(names[1])) {
+          queries.push({ q: 'search=' + encodeURIComponent(names[0]), byName: true });
+        }
+        var next = 0;
+        function step() {
+          if (next >= queries.length) return ok([], null, 'Тайтл');
+          var q = queries[next++];
+          srcRequest(core.ANIHUB_API + '/anime?' + q.q + '&page_size=20', {}, function (body) {
+            var r = core.anihubTitles(body, card, q.byName);
+            if (r.titles.length) return ok(r.titles, r.auto, r.level);
+            step();
+          }, aniErr(err));
+        }
+        step();
+      }
+
+      function episode(ep) {
+        return {
+          n: ep.n,
+          title: ep.title,
+          resolve: function (ok, err) { players.ashdi(ep.file, core.ANIHUB_SITE + '/', ok, err); }
+        };
+      }
+
+      function open(title, ok, err) {
+        var url = core.ANIHUB_SITE + '/api/anime/' + title.id + '/episode-sources';
+        srcRequest(url, { headers: { 'X-API-Key': core.anihubKey(new Date()) } }, function (body) {
+          var r = core.parseAnihubSources(body);
+          if (title.season === null) title.season = r.season;
+          if (!r.voices.length) return err({ code: 'nofile' });
+          for (var i = 0; i < r.voices.length; i++) r.voices[i].episodes = r.voices[i].episodes.map(episode);
+          ok(r.voices);
+        }, function (e) {
+          // 404 here means the key or the endpoint changed (ADR 0001), not a missing Title.
+          if (e.status === 404) e.code = 'anihubkey';
+          aniErr(err)(e);
+        });
+      }
+
+      return { id: 'anihub', name: 'AniHub', search: search, open: open };
+    }
+
+    var SOURCES = { uakino: makeUakino(), anihub: makeAnihub() };
+
+    /** Source ids for the Card, default first (§3): AniHub only for anime with uak_anihub on. */
+    function cardSources(card) {
+      return core.isAnime(card) && flag(KEYS.anihub) ? ['anihub', 'uakino'] : ['uakino'];
+    }
 
     // --- flow ---
 
@@ -986,7 +1068,8 @@ if (typeof module !== 'undefined' && module.exports) module.exports = UAKCore;
       runTask(ctx.menu, function (ok, err) { ctx.source.open(title, ok, err); }, function (voices) {
         ctx.title = title;
         voices = core.orderVoices(voices);
-        if (voices.length === 1) return chooseVoice(ctx, voices[0]);
+        // As the first visible level a lone Voice still shows: it carries the Source switch (A2).
+        if (voices.length === 1 && !(ctx.menu.other && ctx.menu.empty())) return chooseVoice(ctx, voices[0]);
         ctx.menu.push({
           name: 'Озвучка',
           items: voices.map(function (v) { return { title: core.escapeHtml(core.voiceLabel(v)), voice: v }; }),
@@ -995,15 +1078,19 @@ if (typeof module !== 'undefined' && module.exports) module.exports = UAKCore;
       });
     }
 
-    function openCard(card) {
-      card = card || {};
-      var source = SOURCES.uakino;
-      var ctx = { card: card, source: source, menu: makeMenu(returnController(), source.name) };
-      log('open', card.id, card.title || card.name, netMode());
+    // ids[0] is searched, ids[1] is offered by the switch; switching starts a fresh menu, so Back leads to the Card screen.
+    function openSource(card, ids, back) {
+      var source = SOURCES[ids[0]];
+      var other = ids[1] && {
+        title: '→ Шукати на ' + SOURCES[ids[1]].name,
+        run: function () { openSource(card, [ids[1], ids[0]], back); }
+      };
+      var ctx = { card: card, source: source, menu: makeMenu(back, source.name, other) };
+      log('open', source.id, card.id, card.title || card.name, netMode());
       runTask(ctx.menu, function (ok, err) { source.search(card, ok, err); }, function (titles, auto, level) {
         if (!titles.length) {
           noty(core.errorText({ code: 'notfound' }));
-          return ctx.menu.reshow();
+          return ctx.menu.reshow(true);
         }
         if (auto) return openTitle(ctx, auto);
         ctx.menu.push({
@@ -1012,6 +1099,11 @@ if (typeof module !== 'undefined' && module.exports) module.exports = UAKCore;
           select: function (it) { openTitle(ctx, it.item); }
         });
       });
+    }
+
+    function openCard(card) {
+      card = card || {};
+      openSource(card, cardSources(card), returnController());
     }
 
     // --- init ---
