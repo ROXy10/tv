@@ -33,6 +33,16 @@
 | `title-serial.html` | `https://uakino.best/animeukr/anime-series/18290-frren-pslya-kncya-prigodi-1-sezon.html` | те саме для серіалу (`data-news_id="18290"`), `playlist_iframe_suffix = ''` |
 | `title-film-iframe.html` | `https://uakino.best/filmy/genre_comedy/8131-kompyuter-v-krosvkah.html` | фільм без `playlists.php` (`{"success":false,"message":"ERR_NOT_DATA"}`): без `playlists-ajax`, Плеєр — `iframe#pre-ashdivip[src="https://ashdi.vip/vod/312277"]`, Озвучка — у `.film-info` «Озвучення:» |
 
+«Рейтинг озвучень» (задача 09 Екрана Серій, 21.12.2026) — те, що запитує `ShowVoiceStats()` у JS сторінки Тайтлу: `POST https://uakino.best/engine/ajax/voice_statsr.php`, тіло `id=<news_id>&action=dostats`, `X-Requested-With: XMLHttpRequest`, `Origin: https://uakino.best`, `Referer: <URL Тайтлу або https://uakino.best/>`, `Accept-Language: uk,en;q=0.8`. Сайт додає ще `user_hash` (`dle_login_hash` сторінки) — сервер відповідає й без нього. Без `X-Requested-With` — 200 з тілом `error`; без `Origin` — 403 «Just a moment...».
+
+| Файл | `id` | Що всередині |
+|---|---|---|
+| `voice-stats-anime.html` | 18290 | 6 рядків «Студія (NN.NN%)» + `num_N`; «субтитри \| Робота Голосом» окремого рядка не має |
+| `voice-stats-serial.html` | 24872 | 4 Озвучки «Дюна: Пророцтво» |
+| `voice-stats-film.html` | 20673 | 2 Озвучки фільму, назви = `data-voice` плейлиста |
+| `voice-stats-single.html` | 10458 | одна Озвучка «Кіно (100%)» (у плейлисті «Кіно (1-3)», без `voice_crating`) |
+| `voice-stats-empty.html` | 8131 | «Недостатньо даних для рейтингу озвучень…», рядків немає |
+
 ## ashdi
 
 `GET https://ashdi.vip/vod/<N>`, `Referer: https://uakino.best/`. curl потребував `-k`: ланцюжок сертифіката `ashdi.vip` закінчується коренем, якого немає в trust store macOS (SPEC §11 п. 8); сам сертифікат — `CN=*.ashdi.vip`, видавець SSL.com.
@@ -54,6 +64,10 @@
 | `anihub-search-name-aot.json` | `GET https://api.anihub.in.ua/anime?search=Атака+титанів&page_size=20` (стор. 1 із 2) |
 | `anihub-search-name-your-name.json` | `GET https://api.anihub.in.ua/anime?search=Твоє+ім'я&page_size=20` |
 | `anihub-episode-sources.json` | `GET https://anihub.in.ua/api/anime/4802/episode-sources`, `X-API-Key: sha256hex(ANIHUB_SALT + '_2026-12-21')` |
+| `anihub-dub-ratings.json` | `GET https://anihub.in.ua/api/anime/4802/dub-ratings`, `X-API-Key` як вище (21.12.2026): 7 Студій з `average`, `votes`, `viewers`; FutaShine — `average: null`, `votes: 0` |
+| `anihub-dub-ratings-empty.json` | те саме для 6290 (спешл «Атаки титанів»): `items: []` |
+
+`dub-ratings` знайдено в бандлі сайту (`/_next/static/chunks/*.js`, модуль з `fetchDubRatings` / `rateDub` / `removeDubRating` / `resolveStudioLabels`): `GET /anime/${id}/dub-ratings` через axios-клієнт з `baseURL` `/api` і тим самим інтерцептором `X-API-Key`. Без ключа — 404 (HTML nginx). Саме його плеєр сайту показує як «★ 5 /5» і «👁 11» біля Студії.
 
 `anihub-episode-sources.json` (≈500 КБ, переважно `subtitles[]` у Серіях fenix) — Тайтл 4802 «Фрірен», 1 сезон, де є всі три Плеєри.
 

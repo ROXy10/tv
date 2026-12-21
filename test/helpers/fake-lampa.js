@@ -46,8 +46,12 @@ function makeEnv(opts) {
   var timers = [];
   var now = 0;
   var timerSeq = 0;
-  var calls = { noty: [], components: [], params: [], net: [], log: [], loading: [], toggle: [], select: [], play: [], playlist: [], focus: [] };
+  var calls = { noty: [], components: [], params: [], net: [], rating: [], log: [], loading: [], toggle: [], select: [], play: [], playlist: [], focus: [] };
   var responses = [];
+  // Voice rating requests log to calls.rating and answer from their own queue, so flows that ignore the rating keep theirs.
+  var ratings = [];
+  var RATING_URL = /voice_statsr\.php|dub-ratings/;
+  var NO_RATING = { err: [{ status: 404, message: 'request error: no rating in this test' }] };
   var held = null;
   var controller = opts.controller || 'full_start';
   var cancel = null;
@@ -68,10 +72,11 @@ function makeEnv(opts) {
     this.clear = function () { live = false; };
     ['native', 'silent'].forEach(function (method) {
       self[method] = function (url, ok, err, post, params) {
-        calls.net.push({ method: method, url: url, post: post, params: params });
-        var r = responses.shift();
+        var rating = RATING_URL.test(url);
+        calls[rating ? 'rating' : 'net'].push({ method: method, url: url, post: post, params: params });
+        var r = rating ? ratings.shift() || NO_RATING : responses.shift();
         function fire() {
-          if (!live || !r) return;
+          if (!live || !r || r.never) return;
           if ('err' in r) err.apply(null, r.err);
           else ok(r.ok);
         }
@@ -282,6 +287,8 @@ function makeEnv(opts) {
     calls: calls,
     store: store,
     respond: function (r) { responses.push(r); },
+    // Answer of the next Voice rating request; none queued → 404. { never: true } stays silent like a hung request.
+    rate: function (r) { ratings.push(r); },
     // Requests made after hold() answer only on release(), like a slow network.
     hold: function () { held = []; },
     release: function () {
