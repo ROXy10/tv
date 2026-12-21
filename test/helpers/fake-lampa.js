@@ -41,17 +41,18 @@ function makeEnv(opts) {
   var $ = jqueryFactory(dom.window);
   var store = Object.assign({}, opts.store);
   var defaults = {};
-  var calls = { noty: [], components: [], params: [], net: [], log: [], loading: [], toggle: [], select: [], play: [], playlist: [] };
+  var calls = { noty: [], components: [], params: [], net: [], log: [], loading: [], toggle: [], select: [], play: [], playlist: [], focus: [] };
   var responses = [];
   var held = null;
   var controller = opts.controller || 'full_start';
   var cancel = null;
+  var focused = null;
+  var activeRoot = null;
   var controllers = {};
   var collection = [];
-  var focused = null;
   var components = {};
   // The Card screen is the activity below everything the plugin pushes.
-  var activities = [{ component: 'full' }];
+  var activities = [{ component: 'full', activity: { render: function () { return activeRoot; } } }];
   var views = Object.assign({}, opts.views);
   calls.activity = [];
   calls.navigator = [];
@@ -136,6 +137,7 @@ function makeEnv(opts) {
       stop: function () { calls.loading.push('stop'); }
     },
     Controller: {
+      listener: subscribe(),
       enabled: function () { return { name: controller, controller: controllers[controller] }; },
       toggle: function (n) {
         controller = n;
@@ -148,7 +150,10 @@ function makeEnv(opts) {
       // Core skips an invisible target; jsdom has no layout, so every element counts as visible.
       collectionFocus: function (target, html) {
         target = target && target.jquery ? target[0] : target;
-        focus(target || $(html).find('.selector').not('.hide')[0]);
+        if (!target && html) target = $(html).find('.selector').not('.hide')[0];
+        focused = target;
+        calls.focus.push(target);
+        if (target) $(target).trigger('hover:focus');
       }
     },
     Component: { add: function (n, c) { components[n] = c; } },
@@ -169,8 +174,7 @@ function makeEnv(opts) {
         calls.activity.push({ type: 'backward' });
         if (activities.length === 1) return;
         destroyActivity(activities.pop());
-        var prev = activities[activities.length - 1];
-        if (prev.activity) startActivity(prev);
+        if (activities.length > 1) startActivity(activities[activities.length - 1]);
         else Lampa.Controller.toggle('full_start');
       },
       active: function () { return activities[activities.length - 1]; }
@@ -215,6 +219,26 @@ function makeEnv(opts) {
   };
   if (opts.androidJS !== false && (opts.platform || 'android') === 'android') env.AndroidJS = {};
 
+  // Core buttons.js onPriorityButton: drops every .button--priority, prepends a fresh clone.
+  function groupButtons(screen) {
+    if (!screen.priority) return;
+    var btn = screen.root.find('.buttons--container > .full-start__button' + screen.priority);
+    var cont = screen.root.find('.full-start-new__buttons');
+    cont.find('.button--priority').remove();
+    var clon = btn.clone().addClass('button--priority').removeClass('view--torrent');
+    clon.on('hover:enter', function () { btn.trigger('hover:enter'); });
+    cont.prepend(clon);
+  }
+
+  // Core start.js toggle(): groupButtons, focus this.last or the first selector, then Controller.listener 'toggle'.
+  function toggleCard(screen) {
+    activeRoot = screen.root;
+    controller = 'full_start';
+    groupButtons(screen);
+    Lampa.Controller.collectionFocus(screen.last || screen.root.find('.selector').not('.hide').first()[0]);
+    Lampa.Controller.listener.send('toggle', { name: 'full_start' });
+  }
+
   return {
     env: env,
     Lampa: Lampa,
@@ -233,11 +257,9 @@ function makeEnv(opts) {
     lastSelect: function () { return calls.select[calls.select.length - 1]; },
     // Root of the active activity the plugin pushed, or null on the Card screen.
     screen: function () {
-      var top = activities[activities.length - 1];
-      return top.activity ? top.activity.render() : null;
+      return activities.length > 1 ? activities[activities.length - 1].activity.render() : null;
     },
     activeComponent: function () { return activities[activities.length - 1].component; },
-    focused: function () { return focused; },
     // A remote key on the active controller; OK without an own enter handler fires hover:enter like core.
     key: function (name) {
       var c = controllers[controller] || {};
@@ -257,7 +279,24 @@ function makeEnv(opts) {
         object: { activity: { render: function () { return root; } } },
         data: { movie: movie || { id: 1, title: 'Дюна' } }
       });
-    }
+    },
+    /**
+     * Card screen opened the way core full.js does it: complite, groupButtons, then the full_start toggle.
+     * opts.priority = selector of the .buttons--container button saved as full_btn_priority.
+     */
+    showCard: function (root, movie, opts) {
+      var screen = { root: root, last: null, priority: (opts || {}).priority };
+      // Start.create() tracks this.last only on row buttons that exist before complite.
+      root.find('.full-start-new__buttons .selector').on('hover:focus hover:enter', function () { screen.last = this; });
+      activeRoot = root;
+      this.openCard(root, movie);
+      groupButtons(screen);
+      toggleCard(screen);
+      return screen;
+    },
+    // Return to the Card screen (after Select, loader or Програвач): the full_start toggle again.
+    backToCard: function (screen) { toggleCard(screen); },
+    focused: function () { return focused; }
   };
 }
 
