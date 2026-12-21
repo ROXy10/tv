@@ -219,6 +219,20 @@ test('A2: an anime film auto-selects the movie entry and shows the one-item Voic
   assert.equal(h.calls.play.length, 1);
 });
 
+test('§6: an AniHub link off the Player host is never requested and is logged under uak_debug', function () {
+  var h = boot({ store: { uak_debug: true } });
+  h.respond({ ok: fixture('anihub-search-imdb-your-name.json') });
+  h.respond({ ok: sources([{ studio_name: 'Amanogawa', studio_slug: 'amanogawa', episodes: [
+    { episode_number: 1, url: 'https://evil.example/vod/77' }] }]) });
+  press(h, YOUR_NAME);
+  assert.deepEqual(h.calls.noty.filter(function (t) { return /не знайдено/.test(t); }),
+    ['UAKino: посилання на відео не знайдено']);
+  assert.equal(h.calls.net.length, 2);
+  assert.ok(h.calls.log.some(function (args) {
+    return args.join(' ') === 'UAK: skipped: player not supported https://evil.example/vod/77';
+  }), JSON.stringify(h.calls.log));
+});
+
 test('A4 + A11: not on AniHub → switch to UAKino replaces the stack; Back → Card screen', function () {
   var h = boot();
   h.respond({ ok: EMPTY_ANIHUB });

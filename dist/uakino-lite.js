@@ -285,8 +285,14 @@ var UAKCore = (function () {
     return /субтитри|оригінал/i.test(name);
   }
 
+  // Allowed Player hosts (§6): a link elsewhere is skipped.
+  var PLAYER_HOSTS = {
+    ashdi: /^https?:\/\/(www\.)?ashdi\.vip\//,
+    fenix: /^https?:\/\/fenixplay\.xyz\//
+  };
+
   function playerOf(url) {
-    return /^https?:\/\/(www\.)?ashdi\.vip\//.test(url) ? 'ashdi' : '';
+    return PLAYER_HOSTS.ashdi.test(url) ? 'ashdi' : '';
   }
 
   function voice(name, episodes) {
@@ -691,7 +697,7 @@ var UAKCore = (function () {
     fenix: { link: 'vod_url', original: function (g) { return g.track_kind !== 'dub' || g.language !== 'uk'; } }
   };
 
-  function anihubVoice(g, player) {
+  function anihubVoice(g, player, skipped) {
     var p = ANIHUB_PLAYERS[player];
     var original = p.original(g);
     var episodes = [];
@@ -700,6 +706,10 @@ var UAKCore = (function () {
       var e = list[i];
       var file = abs(e[p.link]);
       if (!file) continue;
+      if (!PLAYER_HOSTS[player].test(file)) {
+        skipped.push(file);
+        continue;
+      }
       var shown = e.display_episode_number || e.episode_number || i + 1;
       // n stays season-wide (parts continue it: 13, 14…), so progress of two parts never collides.
       episodes.push({ n: e.episode_number || shown, title: e.title || 'Серія ' + shown, file: file });
@@ -713,20 +723,21 @@ var UAKCore = (function () {
     };
   }
 
-  /** episode-sources body → { voices: [Voice] with Episode.file, season: season_number }. */
+  /** episode-sources body → { voices: [Voice] with Episode.file, season: season_number, skipped: off-host links }. */
   function parseAnihubSources(body) {
     var data = JSON.parse(body) || {};
     var voices = [];
+    var skipped = [];
     var season = (data.statistics && data.statistics.season_number) || null;
     for (var player in ANIHUB_PLAYERS) {
       var groups = data[player] || [];
       for (var i = 0; i < groups.length; i++) {
-        var v = anihubVoice(groups[i], player);
+        var v = anihubVoice(groups[i], player, skipped);
         if (v.episodes.length) voices.push(v);
         season = season || groups[i].season_number;
       }
     }
-    return { voices: voices, season: season || 1 };
+    return { voices: voices, season: season || 1, skipped: skipped };
   }
 
   // --- host and messages ---
@@ -737,6 +748,12 @@ var UAKCore = (function () {
     if (!v || v === 'undefined') return DEFAULT_HOST;
     if (!/^https?:\/\//.test(v)) v = 'https://' + v;
     return v.replace(/\/+$/, '');
+  }
+
+  /** "https://Host:port/path" → "host:port"; '' when not an http(s) URL. */
+  function urlHost(url) {
+    var m = /^https?:\/\/([^\/?#]+)/i.exec(String(url || ''));
+    return m ? m[1].toLowerCase() : '';
   }
 
   function rewriteHost(url, host) {
@@ -809,6 +826,7 @@ var UAKCore = (function () {
     ANIHUB_PLAYERS: ANIHUB_PLAYERS,
     parseAnihubSources: parseAnihubSources,
     hostOf: hostOf,
+    urlHost: urlHost,
     rewriteHost: rewriteHost,
     errorText: errorText
   };
@@ -1065,6 +1083,10 @@ if (typeof module !== 'undefined' && module.exports) module.exports = UAKCore;
     var SEARCH_PAGE_SIZE = 10;
     var ACCEPT_LANGUAGE = 'uk,en;q=0.8';
 
+    function logOthers(urls) {
+      for (var i = 0; i < urls.length; i++) log('skipped: player not supported', urls[i]);
+    }
+
     function makeUakino() {
       function uakErr(err) {
         return function (e) {
@@ -1124,10 +1146,6 @@ if (typeof module !== 'undefined' && module.exports) module.exports = UAKCore;
         };
       }
 
-      function logOthers(urls) {
-        for (var i = 0; i < urls.length; i++) log('skipped: player not supported', urls[i]);
-      }
-
       // playlists.php → on failure the Title page: player on it → xfield from data-xfname → ashdi iframe (§4.4).
       function open(title, ok, err) {
         var host = uakHost();
@@ -1156,6 +1174,11 @@ if (typeof module !== 'undefined' && module.exports) module.exports = UAKCore;
         }
 
         function titlePage() {
+          // Allowed hosts (§6): a search href that rewriteHost left elsewhere is not requested.
+          if (core.urlHost(page) !== core.urlHost(host)) {
+            log('skipped: Title page off uak_host', page);
+            return noPlaylist();
+          }
           log('playlist empty, trying the Title page', page);
           // Without Accept-Language Cloudflare answers Title pages with a challenge (403).
           srcRequest(page, { referer: host + '/', headers: { 'Accept-Language': ACCEPT_LANGUAGE } }, function (html) {
@@ -1220,6 +1243,7 @@ if (typeof module !== 'undefined' && module.exports) module.exports = UAKCore;
         var url = core.ANIHUB_SITE + '/api/anime/' + title.id + '/episode-sources';
         srcRequest(url, { headers: { 'X-API-Key': core.anihubKey(new Date()) } }, function (body) {
           var r = core.parseAnihubSources(body);
+          logOthers(r.skipped);
           if (title.season === null) title.season = r.season;
           if (!r.voices.length) return err({ code: 'nofile' });
           r.voices.forEach(function (v) {

@@ -94,6 +94,20 @@ test('a network error on playlists.php also falls back to the Title page', funct
   assert.deepEqual(h.calls.noty, []);
 });
 
+test('§6: a search href off the uak_host host → no Title page request, "плейлист не отримано"', function () {
+  var h = boot();
+  var search = fixture('search-dune-uk.html').split(DUNE2_URL).join('https://evil.example/filmy/20673-dyuna-chastina-druga.html');
+  h.respond({ ok: search });
+  h.respond({ ok: NO_DATA });
+  var root = h.cardRoot();
+  h.openCard(root, DUNE2);
+  root.find('.view--uak').trigger('hover:enter');
+  assert.match(h.calls.net[1].url, /^https:\/\/uakino\.best\/engine\/ajax\/playlists\.php\?news_id=20673&/);
+  assert.equal(h.calls.net.length, 2, 'the foreign Title page is never requested');
+  assert.deepEqual(h.calls.noty, ['UAKino: плейлист не отримано']);
+  loaderBalanced(h);
+});
+
 test('cancel while the Title page loads closes the loader once and returns to the Card screen', function () {
   var h = boot();
   openDune(h, [{ ok: NO_DATA }]);

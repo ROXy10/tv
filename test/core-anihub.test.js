@@ -186,6 +186,18 @@ test('parseAnihubSources: Episode n is the season-wide episode_number, the title
   assert.equal(r.voices[0].studio, 'fanvoxua', 'no slug → normalized studio_name');
 });
 
+test('parseAnihubSources: links off the Player host (§6) are skipped and listed for the debug log', function () {
+  var body = JSON.stringify({
+    ashdi: [{ studio_name: 'A', episodes: [{ episode_number: 1, url: 'https://ashdi.vip/vod/1' },
+      { episode_number: 2, url: 'https://evil.example/vod/2' }, { episode_number: 3, url: 'https://ashdi.vip.evil.example/vod/3' }] }],
+    fenix: [{ studio_name: 'F', track_kind: 'dub', language: 'uk', episodes: [{ episode_number: 1, vod_url: 'https://ashdi.vip/vod/4' }] }]
+  });
+  var r = core.parseAnihubSources(body);
+  assert.deepEqual(r.voices.map(function (v) { return [v.name, v.episodes.length]; }), [['A · ashdi', 1]],
+    'a fenix group with only foreign links is dropped');
+  assert.deepEqual(r.skipped, ['https://evil.example/vod/2', 'https://ashdi.vip.evil.example/vod/3', 'https://ashdi.vip/vod/4']);
+});
+
 test('A9: a Title only in moonanime has no Voices', function () {
   var body = JSON.stringify({ moonanime: [{ studio_name: 'X', episodes: [{ episode_number: 1, iframe_url: 'https://moonanime.net/iframe/1' }] }],
     ashdi: [], fenix: [], statistics: { season_number: 1 } });

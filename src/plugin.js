@@ -247,6 +247,10 @@
     var SEARCH_PAGE_SIZE = 10;
     var ACCEPT_LANGUAGE = 'uk,en;q=0.8';
 
+    function logOthers(urls) {
+      for (var i = 0; i < urls.length; i++) log('skipped: player not supported', urls[i]);
+    }
+
     function makeUakino() {
       function uakErr(err) {
         return function (e) {
@@ -306,10 +310,6 @@
         };
       }
 
-      function logOthers(urls) {
-        for (var i = 0; i < urls.length; i++) log('skipped: player not supported', urls[i]);
-      }
-
       // playlists.php → on failure the Title page: player on it → xfield from data-xfname → ashdi iframe (§4.4).
       function open(title, ok, err) {
         var host = uakHost();
@@ -338,6 +338,11 @@
         }
 
         function titlePage() {
+          // Allowed hosts (§6): a search href that rewriteHost left elsewhere is not requested.
+          if (core.urlHost(page) !== core.urlHost(host)) {
+            log('skipped: Title page off uak_host', page);
+            return noPlaylist();
+          }
           log('playlist empty, trying the Title page', page);
           // Without Accept-Language Cloudflare answers Title pages with a challenge (403).
           srcRequest(page, { referer: host + '/', headers: { 'Accept-Language': ACCEPT_LANGUAGE } }, function (html) {
@@ -402,6 +407,7 @@
         var url = core.ANIHUB_SITE + '/api/anime/' + title.id + '/episode-sources';
         srcRequest(url, { headers: { 'X-API-Key': core.anihubKey(new Date()) } }, function (body) {
           var r = core.parseAnihubSources(body);
+          logOthers(r.skipped);
           if (title.season === null) title.season = r.season;
           if (!r.voices.length) return err({ code: 'nofile' });
           r.voices.forEach(function (v) {
