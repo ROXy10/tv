@@ -117,6 +117,20 @@ test('progress data: tv / ona wait for season_number, other types are season 1 o
   assert.equal(byId[5819].progressName, 'Shingeki no Kyojin Movie 1: Guren no Yumiya');
 });
 
+test('progress: an OVA of the Franchise ≠ season 1 of the Card', function () {
+  var r = core.anihubTitles(fixture('anihub-search-name-aot.json'), AOT, true);
+  var byId = {};
+  r.titles.forEach(function (t) { byId[t.id] = t; });
+  var season1 = byId[4915];
+  season1.season = 1; // open fills it from season_number
+  var ep = { n: 1 };
+  var seasonHash = core.progressHash(core.progressOf(AOT, season1, ep));
+  var ovaHash = core.progressHash(core.progressOf(AOT, byId[4997], ep));
+  assert.equal(seasonHash, core.progressHash({ season: 1, episode: 1, name: '進撃の巨人' }));
+  assert.equal(ovaHash, core.progressHash({ season: 1, episode: 1, name: 'Shingeki no Kyojin: Kuinaki Sentaku' }));
+  assert.notEqual(ovaHash, seasonHash);
+});
+
 test('parseAnihubSources: one Voice per ashdi group, «Студія · ashdi», moonanime ignored', function () {
   var r = core.parseAnihubSources(fixture('anihub-episode-sources.json'));
   assert.equal(r.season, 1);

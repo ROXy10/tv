@@ -94,6 +94,19 @@ test('A1: anime → "AniHub — Тайтл" by IMDb, switch item first → Studi
   loaderBalanced(h);
 });
 
+test('an AniHub Season hashes progress with its season_number from episode-sources', function () {
+  var h = boot();
+  h.respond({ ok: fixture('anihub-search-imdb-frieren.json') });
+  press(h, FRIEREN);
+  var body = JSON.parse(fixture('anihub-episode-sources.json'));
+  body.statistics.season_number = 2;
+  h.respond({ ok: JSON.stringify(body) });
+  pick(h, 'Фрірен, що проводжає в останню путь: Сезон 2 · TV · 2026');
+  pick(h, 'Inari · ashdi');
+  var item = h.lastSelect().items[2];
+  assert.equal(item.timeline.hash, makeEnv.hash('23葬送のフリーレン'));
+});
+
 test('A2: an anime film auto-selects the movie entry and shows the one-item Voice menu with the switch', function () {
   var h = boot();
   h.respond({ ok: fixture('anihub-search-imdb-your-name.json') });
