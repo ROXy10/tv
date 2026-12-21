@@ -53,24 +53,149 @@ test('UAKino button goes right after .view--torrent on complite', function () {
   assert.ok(btn.prev().hasClass('view--torrent'));
 });
 
-test('button is added once per Card screen, also when re-opened (T15)', function () {
+test('visible UAKino button with the Ukrainian flag goes first in .full-start-new__buttons', function () {
   var h = boot();
   var root = h.cardRoot();
-  h.openCard(root);
-  h.openCard(root);
-  assert.equal(root.find('.view--uak').length, 1);
-  var again = h.cardRoot();
-  h.openCard(again);
-  assert.equal(again.find('.view--uak').length, 1);
+  h.showCard(root);
+  var first = root.find('.full-start-new__buttons').children().first();
+  assert.ok(first.hasClass('full-start__button'));
+  assert.ok(first.hasClass('selector'));
+  assert.ok(!first.hasClass('button--priority'));
+  assert.equal(first.text(), 'UAKino');
+  var fills = first.find('svg [fill]').map(function () { return this.getAttribute('fill'); }).get();
+  assert.deepEqual(fills, ['#0057B7', '#FFD700']);
+  assert.equal(root.find('.buttons--container .view--uak').length, 1, 'the Смотреть item stays');
 });
 
-test('plugin loaded twice still adds one button', function () {
+var UAFRESH = '<div class="full-start__button selector view--uafresh"><span>UAFresh</span></div>';
+
+// Card screen whose "Смотреть" list also holds UAFresh, saved as Lampa's priority button.
+function uafreshRoot(h) {
+  var root = h.cardRoot();
+  root.find('.buttons--container').append(UAFRESH);
+  return root;
+}
+
+function row(root) {
+  return root.find('.full-start-new__buttons').children().map(function () {
+    return this.className.indexOf('uak-flag') !== -1 ? 'uak' :
+      this.className.indexOf('button--priority') !== -1 ? 'priority' : this.textContent;
+  }).get();
+}
+
+test('the visible button has the focus when the Card screen opens', function () {
+  var h = boot();
+  var root = h.cardRoot();
+  h.showCard(root);
+  assert.ok(h.$(h.focused()).hasClass('uak-flag'));
+});
+
+test('with a Lampa priority button the visible button stays first and focused, UAFresh right after', function () {
+  var h = boot();
+  var root = uafreshRoot(h);
+  h.showCard(root, null, { priority: '.view--uafresh' });
+  assert.deepEqual(row(root), ['uak', 'priority', 'Смотреть']);
+  assert.equal(root.find('.button--priority').text(), 'UAFresh');
+  assert.ok(h.$(h.focused()).hasClass('uak-flag'));
+});
+
+test('back on the Card screen after the visible button: it is first and focused again', function () {
+  var h = boot({ platform: 'browser' });
+  var root = uafreshRoot(h);
+  var screen = h.showCard(root, null, { priority: '.view--uafresh' });
+  root.find('.uak-flag').trigger('hover:enter');
+  h.backToCard(screen);
+  assert.deepEqual(row(root), ['uak', 'priority', 'Смотреть']);
+  assert.ok(h.$(h.focused()).hasClass('uak-flag'));
+});
+
+test('back on the Card screen after «Смотреть»: Lampa keeps the focus on it, the visible button stays first', function () {
+  var h = boot();
+  var root = uafreshRoot(h);
+  var screen = h.showCard(root, null, { priority: '.view--uafresh' });
+  var play = root.find('.button--play');
+  h.Lampa.Controller.collectionFocus(play[0]);
+  play.trigger('hover:enter');
+  h.backToCard(screen);
+  assert.equal(h.focused(), play[0]);
+  assert.deepEqual(row(root), ['uak', 'priority', 'Смотреть']);
+});
+
+test('back on the Card screen after the UAFresh priority button: the focus stays on UAFresh', function () {
+  var h = boot();
+  var root = uafreshRoot(h);
+  var screen = h.showCard(root, null, { priority: '.view--uafresh' });
+  root.find('.button--priority').trigger('hover:enter');
+  h.backToCard(screen);
+  assert.ok(h.$(h.focused()).hasClass('button--priority'));
+  assert.deepEqual(row(root), ['uak', 'priority', 'Смотреть']);
+});
+
+function uakButtons(root) {
+  return [root.find('.uak-flag').length, root.find('.view--uak').length];
+}
+
+test('one visible button and one Смотреть item per Card screen, also when re-opened (T15)', function () {
+  var h = boot();
+  var root = uafreshRoot(h);
+  var screen = h.showCard(root, null, { priority: '.view--uafresh' });
+  h.openCard(root);
+  h.backToCard(screen);
+  assert.deepEqual(uakButtons(root), [1, 1]);
+  assert.deepEqual(row(root), ['uak', 'priority', 'Смотреть']);
+  var again = h.cardRoot();
+  h.showCard(again);
+  assert.deepEqual(uakButtons(again), [1, 1]);
+});
+
+test('the wide-button CSS goes into <head> once and keeps the label shown without focus', function () {
+  var h = boot();
+  create(h.env).start();
+  h.showCard(h.cardRoot());
+  h.showCard(h.cardRoot());
+  var styles = h.$('head style').filter(function () { return /\.uak-flag/.test(this.textContent); });
+  assert.equal(styles.length, 1);
+  assert.match(styles.text(), /\.full-start-new__buttons \.full-start__button\.uak-flag\.selector span\s*\{[^}]*display:\s*inline/);
+});
+
+test('plugin loaded twice still adds one visible button and one item', function () {
   var h = boot();
   var other = create(h.env);
   other.start();
   var root = h.cardRoot();
+  h.showCard(root);
+  assert.deepEqual(uakButtons(root), [1, 1]);
+});
+
+test('the visible button and the Смотреть item open the same search', function () {
+  var h = boot();
+  var movie = { id: 7, title: 'Дюна' };
+  var root = h.cardRoot();
+  h.showCard(root, movie);
+  root.find('.uak-flag').trigger('hover:enter');
+  root.find('.view--uak').trigger('hover:enter');
+  assert.equal(h.calls.net.length, 2);
+  assert.equal(h.calls.net[0].url, 'https://uakino.best/index.php?do=search');
+  assert.deepEqual(h.calls.net[1], h.calls.net[0]);
+});
+
+test('old template without .full-start-new__buttons: no visible button, the item goes after .view--torrent', function () {
+  var h = boot();
+  var root = h.cardRoot('<div><div class="full-start__buttons">' +
+    '<div class="full-start__button selector view--torrent">Торренты</div></div></div>');
   h.openCard(root);
-  assert.equal(root.find('.view--uak').length, 1);
+  h.Lampa.Controller.listener.send('toggle', { name: 'full_start' });
+  assert.deepEqual(uakButtons(root), [0, 1]);
+  assert.ok(root.find('.view--uak').prev().hasClass('view--torrent'));
+});
+
+test('a Lampa without Controller.listener still gets both buttons', function () {
+  var h = makeEnv();
+  delete h.Lampa.Controller.listener;
+  create(h.env).start();
+  var root = h.cardRoot();
+  h.openCard(root);
+  assert.deepEqual(uakButtons(root), [1, 1]);
 });
 
 test('button ignores full events other than complite', function () {
@@ -81,11 +206,12 @@ test('button ignores full events other than complite', function () {
   assert.equal(root.find('.view--uak').length, 0);
 });
 
-test('without .view--torrent the button goes into .full-start-new__buttons', function () {
+test('without .view--torrent only the visible button goes into .full-start-new__buttons', function () {
   var h = boot();
   var root = h.cardRoot('<div><div class="full-start-new__buttons"><div class="button--play"></div></div></div>');
   h.openCard(root);
-  assert.equal(root.find('.full-start-new__buttons > .view--uak').length, 1);
+  assert.deepEqual(uakButtons(root), [1, 0]);
+  assert.ok(root.find('.full-start-new__buttons').children().first().hasClass('uak-flag'));
 });
 
 test('legacy layout falls back to .full-start__buttons', function () {
