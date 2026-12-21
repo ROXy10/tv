@@ -1,9 +1,16 @@
 # ТЗ: плагін UAKino Lite для Lampa
 
-**Версія:** 1.3 · 21.12.2026
+**Версія:** 1.4 · 21.12.2026
 **Призначення:** особистий плагін для Lampa на Android TV. Він знаходить фільм або серіал на uakino та на AniHub (лише аніме), дає вибрати Озвучку й Серію і запускає відтворення. Жодних сторонніх серверів.
 **Терміни:** [GLOSSARY.md](GLOSSARY.md) (Картка, Екран Картки, Джерело, Джерело за замовчуванням, Тайтл, Франшиза, Сезон, Студія, Озвучка, Серія, Плеєр, Програвач).
 **Рішення:** [docs/adr/](docs/adr/) і журнал у §12.
+
+**Що змінилося від 1.3** (фікстури curl, задача 01, §8.0):
+- uakino: назва Тайтлу — з `.deck-title` (у `a.movie-title` немає «N сезон»); варіанти назви через « / » і латинські двійники; сторінка 2 не гарантує всіх сезонів;
+- `playlists.php`: фільм без `.playlists-lists`, `original` без урахування регістру, не додавати `geoblock=ua`, новий запасний варіант через `data-xfname`;
+- AniHub: пошук за IMDb не дає OVA й фільмів з власним IMDb ID; OpenAPI — на `dev.anihub.in.ua`; сервер приймає будь-який непорожній `X-API-Key`; Студія AniHub = `studio_slug`; `original` для ashdi-субтитрів;
+- fenix: токен прив'язаний до `User-Agent`; master — 1080p HEVC + 480p AVC;
+- §11: Referer для ashdi сервер не перевіряє; нові питання 8–10.
 
 **Що змінилося від 1.2** (сесія 21.12.2026, §12):
 - Озвучка = Студія × Плеєр; рівень AniHub називається «Тайтл», а не «Сезон»;
@@ -158,22 +165,27 @@ do=search&subaction=search&story=<urlencoded>
 **Запити:**
 1. Українська назва (`title` / `name`).
 2. Оригінальна назва (`original_title` / `original_name`), якщо вона відрізняється. Пошук англійською на uakino працює.
-3. Якщо перша сторінка повна (10 результатів), додатково запитуємо сторінку 2 (`from_page=2` у тілі запиту). Так знаходяться всі сезони довгих серіалів.
+3. Якщо перша сторінка повна (10 результатів), додатково запитуємо сторінку 2 (`from_page=2` у тілі запиту). Так знаходиться більше сезонів довгих серіалів, але не обов'язково всі: пошук DLE ранжує за релевантністю, і новини та спін-офи займають місця. Фікстура: «Ходячі мерці» — 19 результатів на 2 сторінках, з 11 сезонів основного серіалу лише 1, 3, 5, 6; англійською («The Walking Dead») — 30 результатів на 3 сторінках, серед них сезон 11.
+
+Загальна кількість результатів — у `.berrors` («За Вашим запитом знайдено N відповідей»), пагінація — `.navigation`. Без `Origin` сервер відповідає 403 (перевірено 21.12.2026).
 
 Запити йдуть **по черзі** з раннім виходом: для фільму, щойно накопичені результати дають автовибір (§4.3), решту запитів не робимо. Найгірший випадок — 4 POST поспіль.
 
 Результати об'єднуються й дедуплікуються за URL.
 
-**Парсинг (`parseSearch`)**, фікстури `search-dune*.html`:
+**Парсинг (`parseSearch`)**, фікстури `search-dune-uk.html`, `search-dune-uk-p2.html`, `search-dune-en.html`, `search-walking-dead.html`, `search-walking-dead-p2.html`:
 - Картка результату — `div.movie-item.short-item`. Елементи `a.full-movie` слайдера зверху не є результатами.
 - Посилання й назва:
   - посилання — `a.movie-title[href]`, URL абсолютний;
-  - назва — текст `a.movie-title`, лише українською, формату «Укр / Original» немає.
-- Рік: `.movie-desk-item`, де `.fi-label` = «Рік виходу:», значення в `.deck-value a`. У новин і франшиз рік може бути порожнім.
+  - назва — текст `.movie-desc .deck-title` (повна, з «N сезон»: «Дюна: Пророцтво 1 сезон»). Текст самого `a.movie-title` для цього не годиться: він без «N сезон» («Дюна: Пророцтво») і обрізаний для довгих назв;
+  - назва українською, але інколи містить кілька варіантів через « / »: «І мертві підуть / Ходячі мерці 6 сезон», «Ходячі мерці: Світ за межами / І Мертві Підуть: Світ за межами 2 сезон». «N сезон» стоїть у кінці, після останнього варіанта;
+  - у назвах трапляються латинські двійники кириличних літер: «І мертві підуть / Ходячi мерцi 11 сезон» (латинська `i`);
+  - назва може містити HTML-сутності (`&quot;Дюна&quot; Ходоровського`); DOMParser їх розкодовує.
+- Рік: `.movie-desk-item`, де `.fi-label` = «Рік виходу:», значення в `.deck-value a`. У новин і франшиз рік порожній (`.deck-value` без `a`).
 - Шлях URL:
   - відкидаємо `/news/` і `/franchise/`;
   - `news_id` — це число на початку останнього сегмента (`/20673-dyuna-chastina-druga.html` → `20673`).
-- Сезон: `(\d+)\s*сезон` у назві. `kind` = `serial`, якщо Картка серіальна, інакше `movie`.
+- Сезон: `(\d+)\s*сезон` у назві з `.deck-title`. Slug URL для цього ненадійний: «Діти Дюни 1 сезон» має URL `/10459-dti-dyuni.html`. `kind` = `serial`, якщо Картка серіальна, інакше `movie`.
 
 ```js
 { source: 'uakino', id: 20673, title: 'Дюна: Частина друга', year: 2024, season: null, url: '…' }
@@ -181,7 +193,7 @@ do=search&subaction=search&story=<urlencoded>
 
 ### 4.3. uakino: зіставлення з Карткою
 
-Нормалізація назви: нижній регістр, лише літери й цифри, `ё → е`, прибрати «N сезон» і «(N сезон)».
+Нормалізація назви: нижній регістр, лише літери й цифри, `ё → е`, прибрати «N сезон» і «(N сезон)». У словах, де є кирилиця, латинські двійники (`a c e i o p x y`) замінюються кириличними (§4.2: «Ходячi мерцi»). Назва uakino з « / » розбивається на варіанти, і з Карткою порівнюється кожен; Тайтл отримує найкращі бали серед варіантів.
 
 **Фільм** (ранжування):
 
@@ -210,22 +222,33 @@ X-Requested-With: XMLHttpRequest      ← єдиний обов'язковий �
 Referer: <URL Тайтлу>                 ← не обов'язковий, але надсилаємо
 → { "success": true, "response": "<div class=\"playlists-player\">…</div>" }
 ```
+Без `X-Requested-With` сервер відповідає HTTP 200 з тілом `Error` (не JSON). Будь-яке тіло, що не розбирається як JSON, — це помилка.
 
 **Розбір `response`.** Фікстури `playlists-{film,serial,serial-single-voice,anime}.json`:
-- Озвучки: `.playlists-lists .playlists-items li[data-id]`, текст — назва Озвучки, наприклад «DniproFilm (1-20)». Пропускаємо `li.voice_crating` («Рейтинг озвучень»).
-- Серії: `.playlists-videos .playlists-items li[data-file][data-id][data-voice]`, текст — «Серія N».
-- Серія належить Озвучці з таким самим `data-id`. У серіалі `data-id` = `0_<i>`, у фільмі `data-id` = `"0"`, і кожен `li` — окрема Озвучка.
+- **Серіал** (`serial`: 4 Озвучки по 6 Серій; `serial-single-voice`: 1 Озвучка; `anime`: 7 Озвучок, одна з них субтитри):
+  - Озвучки: `.playlists-lists .playlists-items li[data-id]`, текст — назва Озвучки, наприклад «DniproFilm (1-6)». Пропускаємо `li.voice_crating` («Рейтинг озвучень»); у серіалі з однією Озвучкою його немає.
+  - Серії: `.playlists-videos .playlists-items li[data-file][data-id][data-voice]`, текст — «Серія N», `data-voice` — назва Озвучки без «(1-6)».
+  - Серія належить Озвучці з таким самим `data-id`; у фікстурах `data-id` = `0_<i>`.
+- **Фільм** (`film`): `.playlists-lists` порожній. Кожен `li[data-file]` у `.playlists-videos` — окрема Озвучка, `data-id="0"`, назва — текст `li` (= `data-voice`), наприклад «Дубляж Postmodern». `li.voice_crating` тут лежить у `.playlists-videos` і відсіюється тим, що в нього немає `data-file`.
+- **Кілька рівнів.** JS сайту (`templates/uakino/playlists/player.js`) підтримує кілька блоків `.playlists-items` у `.playlists-lists` (наприклад, сезон → Озвучка) з ієрархічними `data-id` (`0_1` → `0_1_2`). У фікстурах такого немає. Якщо трапиться, Серія належить листку з рівно таким самим `data-id`, а назва Озвучки — назви рівнів через « · ».
 - `data-file`:
-  - `//ashdi.vip/vod/N` → додати `https:`;
-  - у фільмах трапляються абсолютні `https://…`.
-- `original = true`, якщо в назві Озвучки є «Субтитри» або «Оригінал».
-- `success != true`, порожній плейлист або помилка мережі ведуть до запасного варіанта: GET сторінки Тайтлу і пошук `iframe[src*="ashdi"]`, `iframe[data-src*="ashdi"]`. Якщо Cloudflare віддасть 403, показуємо «плейлист не отримано».
+  - у серіалах `//ashdi.vip/vod/N` → додати `https:`;
+  - у фільмах — абсолютні `https://ashdi.vip/vod/N`.
+  - Сайт додає до URL Плеєра `?geoblock=ua&` (`playlist_iframe_suffix`). Плагін цього **не робить**: з цим параметром ashdi поза Україною віддає сторінку «Плеєр недоступний для перегляду в цій країні» замість Плеєра.
+- `original = true`, якщо в назві Озвучки є «субтитри» або «оригінал» **без урахування регістру**: у фікстурі `anime` Озвучка називається «субтитри | Робота Голосом (1-5)».
+- `success != true`, порожній плейлист або помилка мережі ведуть до запасного варіанта: GET сторінки Тайтлу. На сторінках у фікстурах (21.12.2026) iframe ashdi немає: Плеєр — це `div.playlists-ajax[data-news_id][data-xfname]`, який сайт сам наповнює через той самий `playlists.php`. Тому запасний варіант:
+  1. якщо всередині вже є `.playlists-player` (атрибут `data-uk-prepared`), розбираємо його тим самим парсером;
+  2. якщо `data-xfname` ≠ `playlist`, повторюємо `playlists.php` з `xfield=<data-xfname>`;
+  3. інакше шукаємо `iframe[src*="ashdi"]`, `iframe[data-src*="ashdi"]`.
+  Якщо Cloudflare віддасть 403 або нічого не знайдено, показуємо «плейлист не отримано».
 
-Плеєр для `ashdi.vip` — `ashdi`. Інші хости в v1 не підтримуються: такі Серії пропускаємо, і в debug це логується.
+Плеєр для `ashdi.vip` — `ashdi`. Інші хости в v1 не підтримуються: такі Серії пропускаємо, і в debug це логується. У фікстурах трапляється лише `ashdi.vip`.
 
 ### 4.5. AniHub: пошук (`search`)
 
-Публічний API `https://api.anihub.in.ua` працює без ключа, ліміт — 40 запитів/хв з IP. Схема у фікстурах `anihub-openapi.json` і `anihub-search.json`.
+Публічний API `https://api.anihub.in.ua` працює без ключа, ліміт — 40 запитів/хв з IP (сторінка `https://dev.anihub.in.ua/api-docs`). Схема — у фікстурі `anihub-openapi.json` (з `https://dev.anihub.in.ua/openapi.json`; `api.anihub.in.ua/openapi.json` відповідає 404, а `/docs` перенаправляє на `dev.anihub.in.ua/api-docs`), відповіді — у фікстурах `anihub-search-imdb-*.json` і `anihub-search-name-*.json`.
+
+**Відповідь `/anime`:** `{ total, page, page_size, total_pages, next_page, previous_page, items: [Anime] }`. `page_size` — не більше 20. Порядок `items` не за роком (сортуємо самі). Пошук `search` нечіткий (pg_trgm), тож разом з потрібним Тайтлом приходять чужі («Sousou no Frieren» → ще й «Souten no Ken»), і ранжування з §4.3 обов'язкове.
 
 **`isAnime(card)`:**
 - у `card.genres` є `id === 16`;
@@ -234,7 +257,7 @@ Referer: <URL Тайтлу>                 ← не обов'язковий, а
 **IMDb ID** береться так: `card.imdb_id || (card.external_ids && card.external_ids.imdb_id)`.
 
 **Порядок спроб:**
-1. Є IMDb ID → `GET /anime?imdb_id=<tt…>&page_size=20`. Результат — уся франшиза: сезони, частини, спешли, фільми.
+1. Є IMDb ID → `GET /anime?imdb_id=<tt…>&page_size=20`. Результат — усі Тайтли з цим самим IMDb ID: TV-сезони, частини, `tv_special`, `special`. OVA й фільми з власним IMDb ID сюди **не** потрапляють: для «Атаки титанів» за IMDb — 10 записів, за назвою — 32 (OVA «Без жалю» має `tt4032858`, фільми — свої ID). Серед результатів бувають записи з `has_ukrainian_dub: false` («Твоє ім'я: Ролики Suntory»).
 2. Немає IMDb ID або результат порожній → `GET /anime?search=<оригінальна назва>&page_size=20`, потім те саме з українською назвою. Далі ранжування з §4.3, де за назви беремо `title_original`, `title_english` і `title_ukrainian`.
 
 Фільтр `has_ukrainian_dub=true` не застосовуємо: тайтли лише із субтитрами теж показуються (§4.7).
@@ -246,7 +269,7 @@ Referer: <URL Тайтлу>                 ← не обов'язковий, а
 - `year` — рік конкретного запису, не франшизи;
 - `episodes_count`, `imdb_id`, `mal_id`.
 
-Номера сезону й `tmdb_id` у відповіді немає.
+Номера сезону й `tmdb_id` у відповіді немає (фільтр `season` у запиті є, але в записі номер не повертається).
 
 **Меню «Тайтл» для AniHub** (не «Сезон»: у Франшизі є OVA, спешли й фільми) показує всі записи, відсортовані за `year`, а при однаковому році — за `id`. Формат пункту: `<title_ukrainian> · <Тип> · <рік>`, де Тип — TV / ONA / OVA / Спешл / TV-спешл / Фільм.
 - **Фільмова Картка:** спершу записи з `type=movie`. Якщо такий запис один, його обирають автоматично, якщо кілька — показують меню.
@@ -259,22 +282,27 @@ Referer: <URL Тайтлу>                 ← не обов'язковий, а
 GET https://anihub.in.ua/api/anime/<id>/episode-sources
 X-API-Key: <sha256hex(ANIHUB_SALT + '_' + YYYY-MM-DD за UTC)>
 ```
-- `ANIHUB_SALT` — константа з бандла сайту (модуль HTTP-клієнта), лежить у config. Без заголовка сервер відповідає 404.
+- `ANIHUB_SALT` — константа з бандла сайту (модуль HTTP-клієнта, функція, що ставить `X-API-Key` і `X-Api-Key` в інтерцепторі axios), лежить у config. Дата — `new Date().toISOString().split("T")[0]`, тобто UTC. Без заголовка сервер відповідає 404 (HTML nginx).
+- Станом на 21.12.2026 сервер перевіряє лише наявність непорожнього `X-API-Key`: сіль без хешу, ключ за вчорашню дату і просто `x` теж дають 200. Сам бандл без `crypto.subtle` надсилає сіль без хешу. Ми все одно надсилаємо правильний ключ, як сучасний браузер: перевірку можуть увімкнути будь-коли.
 - Ключ генерує власна реалізація SHA-256 на ES5 (`core.js`, ≈2 КБ), її перевіряє юніт-тест на відомому векторі.
 - Параметр `season` не передаємо: кожен сезон франшизи — окремий `id`.
 - URL і сіль зберігаються в константах, а запит і статус логуються під DEBUG.
 
-**Відповідь** (фікстура `anihub-episode-sources.json`) має ключі `ashdi`, `fenix`, `moonanime`, `fenix_*`, `filler_episodes`, `recap_episodes`, `statistics`. Кожен Плеєр — це масив груп, по одній на студію:
+**Відповідь** (фікстура `anihub-episode-sources.json`, Тайтл 4802 «Фрірен», 1 сезон: 7 груп ashdi, 7 fenix, 9 moonanime) має ключі `moonanime`, `ashdi`, `fenix`, `fenix_mini`, `fenix_editions`, `fenix_embed_url`, `filler_episodes`, `recap_episodes`, `statistics`. Кожен Плеєр — це масив груп, по одній на Студію; Серії групи — у `episodes`:
 
 | Плеєр | Група | Серія | Посилання |
 |---|---|---|---|
-| ashdi | `studio_name`, `display_name`, `studio_slug`, `season_number`, `episodes_count` | `episode_number`, `display_episode_number`, `title`, `url` | `https://ashdi.vip/vod/<N>` |
-| fenix | те саме + `track_kind` (dub/english/original), `language`, `voice_type`, `edition` | `episode_number`, `title`, `track_label`, `vod_url` | `https://fenixplay.xyz/vod/<підписаний токен>` |
+| ashdi | `id`, `studio_name`, `display_name`, `studio_slug`, `studio_brands[]`, `voice_type` (`null` або `subtitles`), `season_number`, `episodes_count` | `episode_number`, `display_episode_number`, `title`, `url`, `ashdi_episode_id` | `https://ashdi.vip/vod/<N>` |
+| fenix | те саме, але `display_name` = `null`; + `track_kind` (`dub`/`english`/`original`), `language` (`uk`/`en`/`ja`), `voice_type` (`dub`/`sub+dub`/`original`), `edition` (`tv`), `embed_url` | `episode_number`, `display_episode_number`, `title`, `edition`, `language`, `track_type`, `track_label`, `vod_url`, `fenix_episode_id`, `subtitles[]` | `https://fenixplay.xyz/vod/<підписаний токен>` |
 | moonanime | — | — | **ігнорується** (ADR 0003) |
 
-**Меню «Озвучка».** Кожна пара «Студія + Плеєр» — окрема Озвучка й окремий пункт: `<display_name || studio_name> · ashdi` / `· fenix`.
+**Меню «Озвучка».** Кожна пара «Студія + Плеєр» — окрема Озвучка й окремий пункт: `<display_name || studio_name> · ashdi` / `· fenix`. У fenix `display_name` завжди `null`, тож там береться `studio_name`.
 
-Для fenix `original = true`, коли `track_kind != 'dub'` або `language != 'uk'`.
+`original = true`:
+- для ashdi — коли `voice_type == 'subtitles'` (група «субтитри | Робота Голосом», `display_name` «Субтитри · Рідний голос»);
+- для fenix — коли `track_kind != 'dub'` або `language != 'uk'` (групи «English» і «Оригінал»).
+
+**Студія AniHub.** Назви однієї Студії в різних Плеєрах відрізняються: ashdi `InariDuB` / `display_name` «Inari» проти fenix «Inari Dub»; ashdi `studio_name` «Робота Голосом» / `display_name` «Рідний голос» проти fenix «Рідний голос». Спільний у них `studio_slug` (`inari`, `robota-holosom`, `fanwoxua`). Тому `studio` для Озвучки AniHub (§4.7) = `studio_slug`, а для груп з `original = true` — `studio_slug + ':sub'`, бо субтитри й дубляж однієї Студії мають той самий slug. Якщо `studio_slug` = `null` (fenix «English», «Оригінал»), береться нормалізована `studio_name`.
 
 ### 4.7. Меню (`menu`)
 
@@ -289,7 +317,7 @@ X-API-Key: <sha256hex(ANIHUB_SALT + '_' + YYYY-MM-DD за UTC)>
   - Один ключ `uak_choices` = `{ '<movie|tv>_<card.id>': { source, studio, player, t } }`. Тип у ключі, бо TMDB id фільму й серіалу перетинаються. Понад 200 записів — витискається найстаріший за `t` (LRU).
   - Записується **лише на старті відтворення**: перемикання Джерела без перегляду нічого не змінює.
   - `source` визначає Джерело за замовчуванням (§3).
-  - `studio` — нормалізована назва Студії: без дужок у кінці («DniproFilm (1-20)» → «dniprofilm»), нижній регістр, лише літери й цифри.
+  - `studio` — нормалізована назва Студії: без дужок у кінці («DniproFilm (1-20)» → «dniprofilm»), нижній регістр, лише літери й цифри. Для AniHub — `studio_slug` (§4.6).
   - У меню «Озвучка» пункт отримує `selected: true`: спершу збіг Озвучки (studio + player), потім лише Студії. `source` у збігу не враховується; збіг Студій між uakino і AniHub — «як вийде».
   - Автоматично не обирається.
 - **Заголовок меню:** `<Джерело> — <рівень>`, наприклад «AniHub — Озвучка».
@@ -298,15 +326,21 @@ X-API-Key: <sha256hex(ANIHUB_SALT + '_' + YYYY-MM-DD за UTC)>
 ### 4.8. Відтворення (`play`)
 
 **Плеєри (`players`):**
-- **ashdi** (фікстура `ashdi-serial.html`):
-  - GET сторінки `https://ashdi.vip/vod/N` з `Referer: <host Джерела>/`;
-  - потім `file\s*:\s*['"]([^'"]+)['"]` → m3u8 (один HLS-master з токеном у шляху).
-  - `file`, що починається з `[`, означає мапу якостей. Тоді спрацьовує `quality()`: `[1080p]url,[720p]url` → `{ url: найвища, map }`.
+- **ashdi** (фікстури `ashdi-serial.html`, `ashdi-film.html`):
+  - GET сторінки `https://ashdi.vip/vod/N` з `Referer: <host Джерела>/`. Referer не обов'язковий: без нього сторінка теж містить `file`, лише `parent_domain: ""` (перевірено curl 21.12.2026);
+  - потім `file\s*:\s*['"]([^'"]+)['"]` → m3u8 (один HLS-master з токеном у шляху). У фікстурах — `file:'https://ashdi.vip/video21/…/hls/<токен>/index.m3u8'` в одинарних лапках у `new Playerjs({…})`; master містить 1080p/720p/480p.
+  - `file`, що починається з `[`, означає мапу якостей. Тоді спрацьовує `quality()`: `[1080p]url,[720p]url` → `{ url: найвища, map }`. У фікстурах такого не трапилось.
   - `#2…` → Noty «посилання закодоване (#2)». На живих даних такого не траплялося, декодер — у v1.1.
+  - Сторінка «Змініть країну перегляду» (без `file`) — це геоблок ashdi; трапляється з `?geoblock=ua` поза Україною (§4.4). Поводимось як із «посилання на відео не знайдено».
+  - Поряд із `file` є `subtitle:"[Українські]https://…vtt"` (фільм) або `subtitle:""` — для v1.2.
 - **fenix** (фікстури `fenix-player.html`, `fenix-episode.json`):
-  1. GET `vod_url` → з HTML дістати `window.FENIX_PLAYLIST = {…};`. Звідти беремо `slug` і `playback.token` (діє ≈6 год). Також `window.FENIX_MEDIA_ACCESS = {…};` → `token` (≈24 год, на одну Серію).
+  1. GET `vod_url` → з HTML дістати `window.FENIX_PLAYLIST = {…};`. Звідти беремо `slug` і `playback.token` (діє 6 год: `exp − iat` = 21600). Також `window.FENIX_MEDIA_ACCESS={…};` → `token` (24 год, на одну Серію: `media_path_prefix` = `anime/<slug>/ep001/`). Пробіли навколо `=` різні (`FENIX_PLAYLIST = `, `FENIX_MEDIA_ACCESS=`), тож регулярний вираз — `window\.FENIX_PLAYLIST\s*=\s*(\{.*?\});` (так само для `FENIX_MEDIA_ACCESS`), кожен у своєму `<script>` в одному рядку. `FENIX_PLAYLIST.episodes` містить лише Серію цього `vod_url`. Referer не потрібен.
   2. GET `https://fenixplay.xyz/api/playback/<slug>/episodes/<edition>/<n>` із заголовком `X-Fenix-Playback: <playback.token>`. Звідти береться `episode.hls_master_url`.
-  3. URL відтворення — `hls_master_url + '&token=' + <media token>`.
+     - `playback.token` прив'язаний до клієнта (claim `ctx`): з іншим `User-Agent` API відповідає 403. Тому кроки 1 і 2 йдуть з **однаковим** `User-Agent` (і з того самого пристрою).
+     - Без токена — 403 `{"detail":"Open the Fenix player to access this episode"}`.
+  3. URL відтворення — `hls_master_url + '&token=' + <media token>` (`hls_master_url` уже має `?v=…`). Referer не потрібен.
+
+  Master fenix: 1080p HEVC (`hvc1`) + 480p AVC. `episode.tracks[].cast_avc_url` (`master_avc.m3u8`) містить лише 480p AVC. `episode.video_codec` = `hevc`.
 
   Сервер fenix обмежує кількість Серій на сесію. На 429 показується Noty з §4.9.
 
@@ -424,16 +458,16 @@ Lampa.Player.playlist(items);
 ## 8. Розробка
 
 ### 8.0. Крок 0: збір фікстур
-Станом на 21.12.2026 `fixtures/` у репозиторії немає, хоча селектори й формати в цьому ТЗ спираються на живі відповіді сайтів. Тому перший крок розробки — зібрати фікстури (curl, а для того, що curl не отримує, — Claude in Chrome за §8.4) і заодно звірити з ними селектори §4:
+Перший крок розробки — зібрати фікстури (curl, а для того, що curl не отримує, — Claude in Chrome за §8.4) і заодно звірити з ними селектори §4. Фікстури, які віддає curl, зібрано 21.12.2026 (задача 01); перелік із запитами — у `fixtures/README.md`, селектори §4 з ними звірено:
 
 | Фікстура | Звідки | Для |
 |---|---|---|
-| `search-dune*.html` | POST пошуку uakino | §4.2 |
+| `search-dune-uk.html`, `search-dune-uk-p2.html`, `search-dune-en.html`, `search-walking-dead.html`, `search-walking-dead-p2.html` | POST пошуку uakino | §4.2 |
 | `playlists-{film,serial,serial-single-voice,anime}.json` | `playlists.php` | §4.4 |
-| `title-film.html`, `title-serial.html` | сторінки Тайтлів uakino (браузер) | §4.4 запасний варіант, §11 п. 5 |
-| `anihub-openapi.json`, `anihub-search.json` | `api.anihub.in.ua` | §4.5 |
+| `title-film.html`, `title-serial.html` | сторінки Тайтлів uakino (задача 10; curl теж отримує, §11 п. 5) | §4.4 запасний варіант, §11 п. 5 |
+| `anihub-openapi.json`, `anihub-search-imdb-{frieren,aot,your-name}.json`, `anihub-search-name-{frieren,aot,your-name}.json` | `dev.anihub.in.ua/openapi.json`, `api.anihub.in.ua/anime` | §4.5 |
 | `anihub-episode-sources.json` | `episode-sources` з ключем | §4.6 |
-| `ashdi-serial.html` | `ashdi.vip/vod/N` | §4.8 |
+| `ashdi-serial.html`, `ashdi-film.html` | `ashdi.vip/vod/N` | §4.8 |
 | `fenix-player.html`, `fenix-episode.json` | `vod_url` і API fenix | §4.8 |
 
 Розбіжність фікстури з ТЗ виправляється в ТЗ, а не підганяється в парсері.
@@ -472,10 +506,10 @@ SPEC.md  GLOSSARY.md  docs/adr/
   - серіал з двома Озвучками;
   - серіал з однією Озвучкою;
   - фільм (`data-id="0"`);
-  - аніме з шістьма Озвучками;
+  - аніме із сімома Озвучками, одна з яких — «субтитри | …» (`original`, регістр не важить);
   - пропуск `voice_crating`;
   - `//` → `https:`;
-- `parseAnihubSources`: пари студія × Плеєр, без moonanime, `original` для fenix не-dub;
+- `parseAnihubSources`: пари студія × Плеєр, без moonanime, `original` для fenix не-dub і для ashdi `voice_type: 'subtitles'`, `studio` = `studio_slug`;
 - `extractAshdiFile`, `quality`, `parseFenixPage`, `fenixStreamUrl`;
 - `sha256hex`: вектори NIST + ключ AniHub для фіксованої дати;
 - `isAnime`: «Атака титанів» → так, «Аркейн» → ні, «Шрек» → ні;
@@ -555,13 +589,16 @@ SPEC.md  GLOSSARY.md  docs/adr/
 
 ## 11. Відкриті питання (перевірити на TV)
 
-1. Чи грає m3u8 з ashdi у вбудованому Програвачі без `Referer`. Вбудований Програвач Lampa заголовків не передає, а сторінка ashdi містить `parent_domain:"uakino.best"`. Якщо не грає, вирішити: зовнішній Android-програвач (він приймає `headers`) чи інший обхід.
-2. Чи пропускає Cloudflare uakino `native()`-запит з `Origin` для пошуку. З curl пропускав.
-3. Чи грає Android TV fenix 1080p у HEVC, а якщо ні — чи перемикається Lampa на 480p AVC з master.
+1. Чи грає m3u8 з ashdi у вбудованому Програвачі без `Referer`. Вбудований Програвач Lampa заголовків не передає, а сторінка ashdi містить `parent_domain:"uakino.best"`. Сервер Referer не перевіряє: 21.12.2026 curl без нього отримав сторінку з `file`, master, variant-плейлист і сегменти (`*.ashdi.vip`). Лишилось перевірити сам Програвач на TV. Якщо не грає, вирішити: зовнішній Android-програвач (він приймає `headers`) чи інший обхід.
+2. Чи пропускає Cloudflare uakino `native()`-запит з `Origin` для пошуку. З curl пропускав (21.12.2026), без `Origin` — 403.
+3. Чи грає Android TV fenix 1080p у HEVC, а якщо ні — чи перемикається Lampa на 480p AVC з master. Master fenix (21.12.2026): 1080p `hvc1` + 480p `avc1`; окремий `cast_avc_url` (`master_avc.m3u8`) — лише 480p.
 4. Яка versionCode встановленого APK і чи поводиться `httpReq` так, як у `yumata/rabbit` HEAD.
-5. Чи бувають на uakino фільми без `playlists.php` (лише iframe на сторінці). Перевіряє Claude через браузер (§8.4): зберігає `title-film.html` і `title-serial.html` у фікстури.
-6. Чи є на uakino Плеєри, крім ashdi. У збережених плейлистах були лише ashdi. Перевіряє Claude через браузер на кількох сторінках Тайтлів.
+5. Чи бувають на uakino фільми без `playlists.php` (лише iframe на сторінці). Перевіряє задача 10 (§8.4): зберігає `title-film.html` і `title-serial.html` у фікстури. 21.12.2026 curl отримав сторінки Тайтлів без Cloudflare-челенджу (200, фільм 20673 і серіал 18290); iframe ashdi на них немає, лише `div.playlists-ajax[data-news_id][data-xfname="playlist"]`, який JS сайту наповнює з `playlists.php` (§4.4). Тож задача 10 може зібрати ці фікстури й curl.
+6. Чи є на uakino Плеєри, крім ashdi. У збережених плейлистах (21.12.2026: 4 Тайтли, 179 посилань) були лише ashdi. Перевіряє Claude через браузер на кількох сторінках Тайтлів.
 7. Чи збігаються номери сезонів uakino (`N сезон`) і `season_number` AniHub для спільного прогресу.
+8. Чи довіряє Android TV сертифікату `ashdi.vip`. Його видав «SSL.com TLS Issuing RSA CA R1», а ланцюжок закінчується коренем, якого немає в `/etc/ssl/cert.pem` macOS: curl 21.12.2026 без `-k` відмовив («self signed certificate in certificate chain»). Якщо `native()` на TV відповідає status 0 на ashdi — причина, ймовірно, тут.
+9. Фікстури зібрано з IP поза Україною (Cloudflare colo VIE). Заблоковано лише ashdi з `?geoblock=ua` (§4.4); з українського IP відповіді можуть відрізнятися (наприклад, трейлер замість фільму, v1.1).
+10. Чи лишиться ключ AniHub «будь-яким непорожнім» (§4.6). Якщо сервер почне перевіряти ключ, а на TV неточний годинник, ключ за UTC-дату буде хибним біля півночі.
 
 ---
 
@@ -607,3 +644,7 @@ SPEC.md  GLOSSARY.md  docs/adr/
 | Пошук uakino | запити по черзі з раннім виходом на автовиборі |
 | Ранжування | +3 за рівність і +1 за входження не сумуються |
 | Фікстури | у репо їх немає; збір — крок 0 (§8.0) |
+| Студія AniHub для підсвічування (задача 01) | `studio_slug` (+ `:sub` для `original`): назви однієї Студії в ashdi і fenix різні |
+| `geoblock=ua` у URL ashdi (задача 01) | не додаємо: з ним ashdi поза Україною віддає заглушку |
+| Ключ AniHub, хоча сервер приймає будь-який (задача 01) | надсилаємо правильний sha256, як браузер |
+| Запасний варіант `playlists.php` (задача 01) | `.playlists-player` на сторінці → `xfield` з `data-xfname` → iframe ashdi |
