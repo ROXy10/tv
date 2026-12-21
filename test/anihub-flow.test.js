@@ -179,6 +179,82 @@ test('A8: uak_anihub off → anime goes straight to uakino, no AniHub item', fun
   assert.deepEqual(titles(h.lastSelect()), ['багатоголосий закадровий', 'Дубляж Postmodern']);
 });
 
+function saved(source) {
+  return { uak_choices: { movie_693134: { source: source, studio: 'x', player: 'ashdi', t: 1 } } };
+}
+
+test('A10: anime last watched on uakino → straight to uakino, the AniHub switch stays', function () {
+  var h = boot({ store: saved('uakino') });
+  h.respond({ ok: fixture('search-dune-uk.html') });
+  h.respond({ ok: fixture('playlists-film.json') });
+  press(h, DUNE_ANIME);
+  assert.equal(anihubCalls(h).length, 0);
+  assert.equal(h.lastSelect().title, 'UAKino — Озвучка');
+  assert.deepEqual(titles(h.lastSelect()), [TO_ANIHUB, 'багатоголосий закадровий', 'Дубляж Postmodern']);
+
+  h.respond({ ok: EMPTY_ANIHUB });
+  h.respond({ ok: EMPTY_ANIHUB });
+  pick(h, TO_ANIHUB);
+  assert.equal(h.lastSelect().title, 'AniHub — Тайтл');
+  assert.deepEqual(titles(h.lastSelect()), [TO_UAKINO]);
+});
+
+test('a saved AniHub is ignored with uak_anihub off: straight to uakino, no AniHub item', function () {
+  var h = boot({ store: Object.assign(saved('anihub'), { uak_anihub: false }) });
+  h.respond({ ok: fixture('search-dune-uk.html') });
+  h.respond({ ok: fixture('playlists-film.json') });
+  press(h, DUNE_ANIME);
+  assert.equal(anihubCalls(h).length, 0);
+  assert.deepEqual(titles(h.lastSelect()), ['багатоголосий закадровий', 'Дубляж Postmodern']);
+});
+
+test('a saved AniHub is ignored for a non-anime Card: straight to uakino, no AniHub item', function () {
+  var h = boot({ store: { uak_choices: { tv_94605: { source: 'anihub', studio: 'x', player: 'ashdi', t: 1 } } } });
+  h.respond({ ok: EMPTY_SEARCH });
+  h.respond({ ok: EMPTY_SEARCH });
+  press(h, ARCANE);
+  assert.equal(anihubCalls(h).length, 0);
+  assert.match(h.calls.net[0].url, /uakino\.best/);
+  assert.deepEqual(h.calls.select, []);
+});
+
+function switchToUakino(h) {
+  h.respond({ ok: EMPTY_ANIHUB });
+  h.respond({ ok: EMPTY_ANIHUB });
+  press(h, DUNE_ANIME);
+  h.respond({ ok: fixture('search-dune-uk.html') });
+  h.respond({ ok: fixture('playlists-film.json') });
+  pick(h, TO_UAKINO);
+}
+
+test('switching to uakino without watching keeps AniHub as the default', function () {
+  var h = boot();
+  switchToUakino(h);
+  h.lastSelect().onBack();
+  var before = h.calls.net.length;
+  h.respond({ ok: EMPTY_ANIHUB });
+  h.respond({ ok: EMPTY_ANIHUB });
+  press(h, DUNE_ANIME);
+  assert.match(h.calls.net[before].url, /anihub\.in\.ua/);
+  assert.equal(h.lastSelect().title, 'AniHub — Тайтл');
+});
+
+test('A10 end to end: watched via «→ Шукати на UAKino», the Card reopens on uakino', function () {
+  var h = boot();
+  switchToUakino(h);
+  h.respond({ ok: fixture('ashdi-film.html') });
+  pick(h, 'Дубляж Postmodern');
+  assert.equal(h.calls.play.length, 1);
+  var before = h.calls.net.length;
+  h.respond({ ok: fixture('search-dune-uk.html') });
+  h.respond({ ok: fixture('playlists-film.json') });
+  press(h, DUNE_ANIME);
+  assert.match(h.calls.net[before].url, /uakino\.best/);
+  assert.equal(anihubCalls(h).length, 2, 'only the first open searched AniHub');
+  assert.equal(h.lastSelect().title, 'UAKino — Озвучка');
+  assert.equal(titles(h.lastSelect())[0], TO_ANIHUB);
+});
+
 test('A7: 429 from AniHub → rate-limit Noty, the switch item stays', function () {
   var h = boot();
   h.respond({ err: [{ status: 429, message: 'request error: 429' }] });

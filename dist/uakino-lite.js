@@ -460,6 +460,13 @@ var UAKCore = (function () {
     return studio;
   }
 
+  /** Available Source ids with the saved choice's Source first (§3); an unavailable one is ignored. */
+  function orderSources(ids, choice) {
+    var i = choice ? ids.indexOf(choice.source) : -1;
+    if (i <= 0) return ids.slice();
+    return [ids[i]].concat(ids.slice(0, i), ids.slice(i + 1));
+  }
+
   // --- progress (§4.8) ---
 
   /** Port of Lampa Utils.hash: Java String.hashCode, abs, as a string; '' → 0 (Timeline ignores it). */
@@ -764,6 +771,7 @@ var UAKCore = (function () {
     readChoices: readChoices,
     saveChoice: saveChoice,
     pickVoice: pickVoice,
+    orderSources: orderSources,
     lampaHash: lampaHash,
     progressHash: progressHash,
     progressOf: progressOf,
@@ -1190,9 +1198,10 @@ if (typeof module !== 'undefined' && module.exports) module.exports = UAKCore;
 
     var SOURCES = { uakino: makeUakino(), anihub: makeAnihub() };
 
-    /** Source ids for the Card, default first (§3): AniHub only for anime with uak_anihub on. */
+    /** Source ids for the Card, default first (§3): the saved Source, else AniHub for anime with uak_anihub on. */
     function cardSources(card) {
-      return core.isAnime(card) && flag(KEYS.anihub) ? ['anihub', 'uakino'] : ['uakino'];
+      var ids = core.isAnime(card) && flag(KEYS.anihub) ? ['anihub', 'uakino'] : ['uakino'];
+      return core.orderSources(ids, savedChoice(card));
     }
 
     // --- saved Card choice (§4.7) ---
