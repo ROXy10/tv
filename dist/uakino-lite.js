@@ -518,6 +518,191 @@ var UAKCore = (function () {
     return quality(m[1]);
   }
 
+  // --- sha256 (for the AniHub key, ADR 0001) ---
+
+  var SHA_K = [];
+  (function () {
+    var n = 2;
+    while (SHA_K.length < 64) {
+      for (var d = 2; d * d <= n && n % d; d++);
+      if (d * d > n) SHA_K.push(Math.pow(n, 1 / 3) * 4294967296 | 0);
+      n++;
+    }
+  })();
+
+  /** Hex SHA-256 of the UTF-8 bytes of str. */
+  function sha256hex(str) {
+    var s = unescape(encodeURIComponent(str));
+    var len = s.length;
+    var words = [];
+    var i, j;
+    for (i = 0; i < len; i++) words[i >> 2] |= s.charCodeAt(i) << (24 - (i % 4) * 8);
+    words[len >> 2] |= 0x80 << (24 - (len % 4) * 8);
+    var total = ((len + 8) >> 6 << 4) + 16;
+    for (i = (len >> 2) + 1; i < total; i++) words[i] = words[i] | 0;
+    words[total - 1] = len * 8;
+    var h = [0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19];
+    var w = [];
+    function rotr(x, n) { return (x >>> n) | (x << (32 - n)); }
+    for (i = 0; i < total; i += 16) {
+      var a = h.slice();
+      for (j = 0; j < 64; j++) {
+        if (j < 16) w[j] = words[i + j];
+        else {
+          var x = w[j - 15];
+          var y = w[j - 2];
+          w[j] = (w[j - 16] + (rotr(x, 7) ^ rotr(x, 18) ^ (x >>> 3)) + w[j - 7] +
+            (rotr(y, 17) ^ rotr(y, 19) ^ (y >>> 10))) | 0;
+        }
+        var e = a[4];
+        var t1 = a[7] + (rotr(e, 6) ^ rotr(e, 11) ^ rotr(e, 25)) + ((e & a[5]) ^ (~e & a[6])) + SHA_K[j] + w[j];
+        var b = a[0];
+        var t2 = (rotr(b, 2) ^ rotr(b, 13) ^ rotr(b, 22)) + ((b & a[1]) ^ (b & a[2]) ^ (a[1] & a[2]));
+        a.pop();
+        a.unshift((t1 + t2) | 0);
+        a[4] = (a[4] + t1) | 0;
+      }
+      for (j = 0; j < 8; j++) h[j] = (h[j] + a[j]) | 0;
+    }
+    var hex = '';
+    for (i = 0; i < 8; i++) hex += ('0000000' + (h[i] >>> 0).toString(16)).slice(-8);
+    return hex;
+  }
+
+  // --- anihub (§4.5, §4.6) ---
+
+  var ANIHUB_API = 'https://api.anihub.in.ua';
+  var ANIHUB_SITE = 'https://anihub.in.ua';
+  // From the site bundle's axios interceptor (ADR 0001).
+  var ANIHUB_SALT = 'Ukr@in1anAn1me-S3curity-Key-2025';
+
+  /** X-API-Key for episode-sources: sha256hex(salt + '_' + UTC date). */
+  function anihubKey(date) {
+    return sha256hex(ANIHUB_SALT + '_' + date.toISOString().split('T')[0]);
+  }
+
+  var ANIME_LANGS = /^(ja|zh|ko)$/;
+  var ANIME_COUNTRIES = /^(JP|CN|KR)$/;
+
+  function some(list, fn) {
+    list = list || [];
+    for (var i = 0; i < list.length; i++) {
+      if (fn(list[i])) return true;
+    }
+    return false;
+  }
+
+  /** Animation genre (16) and a JP / CN / KR language or country: western animation stays on uakino. */
+  function isAnime(card) {
+    card = card || {};
+    if (!some(card.genres, function (g) { return g && g.id === 16; })) return false;
+    return ANIME_LANGS.test(card.original_language || '') ||
+      some(card.origin_country, function (c) { return ANIME_COUNTRIES.test(c); }) ||
+      some(card.production_countries, function (c) { return c && ANIME_COUNTRIES.test(c.iso_3166_1); });
+  }
+
+  function anihubImdb(card) {
+    card = card || {};
+    return card.imdb_id || (card.external_ids && card.external_ids.imdb_id) || '';
+  }
+
+  var ANIHUB_TYPES = { tv: 'TV', ona: 'ONA', ova: 'OVA', special: 'Спешл', tv_special: 'TV-спешл', movie: 'Фільм' };
+
+  function anihubTitle(a, kind) {
+    var name = a.title_ukrainian || a.title_original || a.title_english || '';
+    // tv / ona are Seasons (number from episode-sources); the rest hash progress as season 1 of their own name (§4.8).
+    var isSeason = a.type === 'tv' || a.type === 'ona';
+    return {
+      source: 'anihub',
+      id: a.id,
+      title: name,
+      year: a.year || null,
+      season: isSeason ? null : 1,
+      progressName: isSeason ? null : a.title_original || name,
+      kind: kind,
+      type: a.type,
+      label: [name, ANIHUB_TYPES[a.type] || a.type, a.year].filter(Boolean).join(' · ')
+    };
+  }
+
+  function anihubNameScore(a, names) {
+    var best = 0;
+    var variants = [a.title_original, a.title_english, a.title_ukrainian];
+    for (var i = 0; i < variants.length; i++) best = Math.max(best, nameScore(norm(variants[i]), names));
+    return best;
+  }
+
+  /**
+   * /anime body → { titles by year and id, auto, level: 'Тайтл' }; a film Card sees only movie entries when there are any.
+   * byName: fuzzy search results, so only entries matching the Card names stay and movies are ranked (§4.3).
+   */
+  function anihubTitles(body, card, byName) {
+    var kind = cardKind(card);
+    var names = cardNames(card).map(norm);
+    var cardY = cardYear(card);
+    var minYear = kind === 'serial' && cardY ? cardY - 1 : 0;
+    var all = [];
+    var items = JSON.parse(body).items || [];
+    for (var i = 0; i < items.length; i++) {
+      var a = items[i];
+      var s = byName ? anihubNameScore(a, names) : 0;
+      if (byName && (!s || (a.year && a.year < minYear))) continue;
+      all.push({ t: anihubTitle(a, kind), s: s + yearScore(a.year, cardY) });
+    }
+    all.sort(function (x, y) { return (x.t.year || 0) - (y.t.year || 0) || x.t.id - y.t.id; });
+    var movies = kind === 'movie' ? all.filter(function (x) { return x.t.type === 'movie'; }) : [];
+    var list = movies.length ? movies : all;
+    var auto = list.length === 1 ? list[0].t : null;
+    if (!auto && byName && movies.length) {
+      var ranked = movies.slice().sort(function (x, y) { return y.s - x.s; });
+      if (ranked[0].s >= 5 && ranked[1].s < ranked[0].s) auto = ranked[0].t;
+    }
+    return { titles: list.map(function (x) { return x.t; }), auto: auto, level: 'Тайтл' };
+  }
+
+  // Players read from episode-sources, in menu order; moonanime never (ADR 0003).
+  var ANIHUB_PLAYERS = {
+    ashdi: { link: 'url', original: function (g) { return g.voice_type === 'subtitles'; } }
+  };
+
+  function anihubVoice(g, player) {
+    var p = ANIHUB_PLAYERS[player];
+    var original = p.original(g);
+    var episodes = [];
+    var list = g.episodes || [];
+    for (var i = 0; i < list.length; i++) {
+      var e = list[i];
+      var file = abs(e[p.link]);
+      if (!file) continue;
+      var shown = e.display_episode_number || e.episode_number || i + 1;
+      // n stays season-wide (parts continue it: 13, 14…), so progress of two parts never collides.
+      episodes.push({ n: e.episode_number || shown, title: e.title || 'Серія ' + shown, file: file });
+    }
+    return {
+      name: (g.display_name || g.studio_name || '') + ' · ' + player,
+      studio: g.studio_slug ? g.studio_slug + (original ? ':sub' : '') : studioKey(g.studio_name),
+      player: player,
+      original: original,
+      episodes: episodes
+    };
+  }
+
+  /** episode-sources body → { voices: [Voice] with Episode.file, season: season_number }. */
+  function parseAnihubSources(body) {
+    var data = JSON.parse(body) || {};
+    var voices = [];
+    var season = (data.statistics && data.statistics.season_number) || null;
+    for (var player in ANIHUB_PLAYERS) {
+      var groups = data[player] || [];
+      for (var i = 0; i < groups.length; i++) {
+        var v = anihubVoice(groups[i], player);
+        if (v.episodes.length) voices.push(v);
+        season = season || groups[i].season_number;
+      }
+    }
+    return { voices: voices, season: season || 1 };
+  }
+
   // --- host and messages ---
 
   /** uak_host value → "https://host" without trailing slash; empty or unset → default. */
@@ -536,7 +721,8 @@ var UAKCore = (function () {
     notfound: 'нічого не знайдено',
     playlist: 'плейлист не отримано',
     nofile: 'посилання на відео не знайдено',
-    encoded: 'посилання закодоване (#2) — потрібен декодер'
+    encoded: 'посилання закодоване (#2) — потрібен декодер',
+    anihubkey: 'AniHub змінив доступ до плеєрів'
   };
 
   /** Noty text (without the "UAKino:" prefix) for an error { code } or { status, site }. */
@@ -544,6 +730,7 @@ var UAKCore = (function () {
     e = e || {};
     if (e.code && CODE_TEXT[e.code]) return CODE_TEXT[e.code];
     if (e.status === 403 && e.site === 'uakino') return 'сайт заблокував запит (Cloudflare)';
+    if (e.status === 429 && e.site === 'anihub') return 'AniHub: забагато запитів, спробуйте за хвилину';
     if (e.status > 0) return 'сторінка / плеєр не відкрився (HTTP ' + e.status + ')';
     return 'сторінка / плеєр не відкрився';
   }
@@ -582,6 +769,15 @@ var UAKCore = (function () {
     progressOf: progressOf,
     quality: quality,
     extractAshdiFile: extractAshdiFile,
+    sha256hex: sha256hex,
+    ANIHUB_API: ANIHUB_API,
+    ANIHUB_SITE: ANIHUB_SITE,
+    anihubKey: anihubKey,
+    isAnime: isAnime,
+    anihubImdb: anihubImdb,
+    anihubTitles: anihubTitles,
+    ANIHUB_PLAYERS: ANIHUB_PLAYERS,
+    parseAnihubSources: parseAnihubSources,
     hostOf: hostOf,
     rewriteHost: rewriteHost,
     errorText: errorText
@@ -603,9 +799,13 @@ if (typeof module !== 'undefined' && module.exports) module.exports = UAKCore;
 
     // --- util ---
 
-    function debugOn() {
-      var v = Lampa.Storage.field(KEYS.debug);
+    function flag(key) {
+      var v = Lampa.Storage.field(key);
       return v === true || v === 'true';
+    }
+
+    function debugOn() {
+      return flag(KEYS.debug);
     }
 
     function log() {
@@ -734,14 +934,25 @@ if (typeof module !== 'undefined' && module.exports) module.exports = UAKCore;
         finish();
         log('failed', e && e.status, e && (e.code || e.message));
         noty(core.errorText(e));
-        menu.reshow();
+        menu.reshow(true);
       });
     }
 
     // --- menu: own level stack, since Select hides itself before onSelect ---
 
-    function makeMenu(back, sourceName) {
+    /** other = { title, run } puts the Source switch atop the first visible level (§4.7). */
+    function makeMenu(back, sourceName, other) {
       var stack = [];
+      function withSwitch(level) {
+        return {
+          name: level.name,
+          items: [{ title: core.escapeHtml(other.title), uakSwitch: true }].concat(level.items),
+          select: function (item) {
+            if (item.uakSwitch) other.run();
+            else level.select(item);
+          }
+        };
+      }
       function show(level) {
         Lampa.Select.show({
           title: sourceName + ' — ' + level.name,
@@ -760,13 +971,18 @@ if (typeof module !== 'undefined' && module.exports) module.exports = UAKCore;
       var menu = {
         /** level = { name, items: [{ title, selected?, timeline? }], select(item) }; items' titles must be HTML-escaped. */
         push: function (level) {
+          if (!stack.length && other) level = withSwitch(level);
           stack.push(level);
           show(level);
         },
-        reshow: function () {
+        /** After an error with no level yet, the switch alone stays reachable (§4.9). */
+        reshow: function (failed) {
           if (stack.length) show(stack[stack.length - 1]);
+          else if (failed && other) menu.push({ name: 'Тайтл', items: [], select: function () {} });
           else Lampa.Controller.toggle(back);
-        }
+        },
+        empty: function () { return !stack.length; },
+        other: other
       };
       return menu;
     }
@@ -915,7 +1131,69 @@ if (typeof module !== 'undefined' && module.exports) module.exports = UAKCore;
       return { id: 'uakino', name: 'UAKino', search: search, open: open };
     }
 
-    var SOURCES = { uakino: makeUakino() };
+    function makeAnihub() {
+      function aniErr(err) {
+        return function (e) {
+          e.site = 'anihub';
+          err(e);
+        };
+      }
+
+      // IMDb first, then the original and the Ukrainian name; the first query with Titles wins (≤ 3 requests).
+      function search(card, ok, err) {
+        var names = core.cardNames(card);
+        var imdb = core.anihubImdb(card);
+        var queries = [];
+        if (imdb) queries.push({ q: 'imdb_id=' + encodeURIComponent(imdb), byName: false });
+        if (names[1]) queries.push({ q: 'search=' + encodeURIComponent(names[1]), byName: true });
+        if (names[0] && core.norm(names[0]) !== core.norm(names[1])) {
+          queries.push({ q: 'search=' + encodeURIComponent(names[0]), byName: true });
+        }
+        var next = 0;
+        function step() {
+          if (next >= queries.length) return ok([], null, 'Тайтл');
+          var q = queries[next++];
+          srcRequest(core.ANIHUB_API + '/anime?' + q.q + '&page_size=20', {}, function (body) {
+            var r = core.anihubTitles(body, card, q.byName);
+            if (r.titles.length) return ok(r.titles, r.auto, r.level);
+            step();
+          }, aniErr(err));
+        }
+        step();
+      }
+
+      function episode(ep) {
+        return {
+          n: ep.n,
+          title: ep.title,
+          resolve: function (ok, err) { players.ashdi(ep.file, core.ANIHUB_SITE + '/', ok, err); }
+        };
+      }
+
+      function open(title, ok, err) {
+        var url = core.ANIHUB_SITE + '/api/anime/' + title.id + '/episode-sources';
+        srcRequest(url, { headers: { 'X-API-Key': core.anihubKey(new Date()) } }, function (body) {
+          var r = core.parseAnihubSources(body);
+          if (title.season === null) title.season = r.season;
+          if (!r.voices.length) return err({ code: 'nofile' });
+          for (var i = 0; i < r.voices.length; i++) r.voices[i].episodes = r.voices[i].episodes.map(episode);
+          ok(r.voices);
+        }, function (e) {
+          // 404 here means the key or the endpoint changed (ADR 0001), not a missing Title.
+          if (e.status === 404) e.code = 'anihubkey';
+          aniErr(err)(e);
+        });
+      }
+
+      return { id: 'anihub', name: 'AniHub', search: search, open: open };
+    }
+
+    var SOURCES = { uakino: makeUakino(), anihub: makeAnihub() };
+
+    /** Source ids for the Card, default first (§3): AniHub only for anime with uak_anihub on. */
+    function cardSources(card) {
+      return core.isAnime(card) && flag(KEYS.anihub) ? ['anihub', 'uakino'] : ['uakino'];
+    }
 
     // --- saved Card choice (§4.7) ---
 
@@ -1000,7 +1278,8 @@ if (typeof module !== 'undefined' && module.exports) module.exports = UAKCore;
       runTask(ctx.menu, function (ok, err) { ctx.source.open(title, ok, err); }, function (voices) {
         ctx.title = title;
         voices = core.orderVoices(voices);
-        if (voices.length === 1) return chooseVoice(ctx, voices[0]);
+        // As the first visible level a lone Voice still shows: it carries the Source switch (A2).
+        if (voices.length === 1 && !(ctx.menu.other && ctx.menu.empty())) return chooseVoice(ctx, voices[0]);
         // Highlight only: Select focuses the first .selected item, the user still picks.
         var last = core.pickVoice(voices, savedChoice(ctx.card));
         ctx.menu.push({
@@ -1013,15 +1292,19 @@ if (typeof module !== 'undefined' && module.exports) module.exports = UAKCore;
       });
     }
 
-    function openCard(card) {
-      card = card || {};
-      var source = SOURCES.uakino;
-      var ctx = { card: card, source: source, menu: makeMenu(returnController(), source.name) };
-      log('open', card.id, card.title || card.name, netMode());
+    // ids[0] is searched, ids[1] is offered by the switch; switching starts a fresh menu, so Back leads to the Card screen.
+    function openSource(card, ids, back) {
+      var source = SOURCES[ids[0]];
+      var other = ids[1] && {
+        title: '→ Шукати на ' + SOURCES[ids[1]].name,
+        run: function () { openSource(card, [ids[1], ids[0]], back); }
+      };
+      var ctx = { card: card, source: source, menu: makeMenu(back, source.name, other) };
+      log('open', source.id, card.id, card.title || card.name, netMode());
       runTask(ctx.menu, function (ok, err) { source.search(card, ok, err); }, function (titles, auto, level) {
         if (!titles.length) {
           noty(core.errorText({ code: 'notfound' }));
-          return ctx.menu.reshow();
+          return ctx.menu.reshow(true);
         }
         if (auto) return openTitle(ctx, auto);
         ctx.menu.push({
@@ -1030,6 +1313,11 @@ if (typeof module !== 'undefined' && module.exports) module.exports = UAKCore;
           select: function (it) { openTitle(ctx, it.item); }
         });
       });
+    }
+
+    function openCard(card) {
+      card = card || {};
+      openSource(card, cardSources(card), returnController());
     }
 
     // --- init ---
