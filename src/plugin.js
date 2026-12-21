@@ -91,13 +91,247 @@
       });
     }
 
-    // --- init ---
+    // --- task: one loader-wrapped step of the flow ---
 
-    // Seam for the Source flow; until Sources exist it only logs.
+    var activeTask = null;
+
+    /** Network for Sources: callbacks of a cancelled task are dropped, so its later steps never run. */
+    function srcRequest(url, opts, ok, err) {
+      var task = activeTask;
+      function live() { return !task || task.live; }
+      var net = request(url, opts, function (body) {
+        if (!live()) return;
+        try {
+          ok(body);
+        } catch (ex) {
+          log('parse failed', url, ex && ex.message);
+          err({ status: 0, message: String(ex && ex.message) });
+        }
+      }, function (e) {
+        if (live()) err(e);
+      });
+      if (task) task.nets.push(net);
+      return net;
+    }
+
+    /**
+     * Runs work(ok, err) under Lampa.Loading; ok/err close the loader once, err shows a Noty and goes back to the menu.
+     * Cancel clears the task's requests and returns to the current menu level (or the Card screen).
+     */
+    function runTask(menu, work, ok) {
+      var task = { live: true, nets: [] };
+      function finish() {
+        task.live = false;
+        if (activeTask === task) activeTask = null;
+        Lampa.Loading.stop();
+      }
+      activeTask = task;
+      Lampa.Loading.start(function () {
+        if (!task.live) return;
+        log('cancel');
+        finish();
+        for (var i = 0; i < task.nets.length; i++) task.nets[i].clear();
+        menu.reshow();
+      });
+      work(function () {
+        if (!task.live) return;
+        finish();
+        ok.apply(null, arguments);
+      }, function (e) {
+        if (!task.live) return;
+        finish();
+        log('failed', e && e.status, e && (e.code || e.message));
+        noty(core.errorText(e));
+        menu.reshow();
+      });
+    }
+
+    // --- menu: own level stack, since Select hides itself before onSelect ---
+
+    function makeMenu(back, sourceName) {
+      var stack = [];
+      function show(level) {
+        Lampa.Select.show({
+          title: sourceName + ' — ' + level.name,
+          items: level.items,
+          onSelect: function (item) { level.select(item); },
+          onBack: function () {
+            stack.pop();
+            menu.reshow();
+          }
+        });
+      }
+      var menu = {
+        /** level = { name, items: [{ title }], select(item) }; items' titles must be HTML-escaped. */
+        push: function (level) {
+          stack.push(level);
+          show(level);
+        },
+        reshow: function () {
+          if (stack.length) show(stack[stack.length - 1]);
+          else Lampa.Controller.toggle(back);
+        }
+      };
+      return menu;
+    }
+
+    // Launched from the "Смотреть" list the controller is the closed select; that and 'loading' mean the card buttons.
+    function returnController() {
+      var c = Lampa.Controller.enabled();
+      var name = c && c.name;
+      return !name || name === 'select' || name === 'loading' ? 'full_start' : name;
+    }
+
+    // --- players ---
+
+    function uakHost() {
+      return core.hostOf(Lampa.Storage.field(KEYS.host));
+    }
+
+    var players = {
+      ashdi: function (url, referer, ok, err) {
+        srcRequest(url, { referer: referer }, function (html) {
+          var r = core.extractAshdiFile(html);
+          if (!r) return err({ code: 'nofile' });
+          if (r.encoded) return err({ code: 'encoded' });
+          ok(r);
+        }, function (e) {
+          e.site = 'ashdi';
+          err(e);
+        });
+      }
+    };
+
+    // --- sources (SPEC §3): search(card, ok(titles, auto), err), open(title, ok(voices), err) ---
+
+    var SEARCH_PAGE_SIZE = 10;
+
+    function makeUakino() {
+      function uakErr(err) {
+        return function (e) {
+          e.site = 'uakino';
+          err(e);
+        };
+      }
+
+      function searchPage(q, kind, ok, err) {
+        var host = uakHost();
+        var post = 'do=search&subaction=search&story=' + encodeURIComponent(q.story) +
+          (q.page > 1 ? '&from_page=' + q.page : '');
+        srcRequest(host + '/index.php?do=search', { post: post, origin: host }, function (html) {
+          var r = core.parseSearch(html, kind);
+          for (var i = 0; i < r.items.length; i++) r.items[i].url = core.rewriteHost(r.items[i].url, host);
+          ok(r);
+        }, uakErr(err));
+      }
+
+      // Sequential: uk name → original → page 2 of full pages; a film stops at the first auto-select.
+      function search(card, ok, err) {
+        var kind = core.cardKind(card);
+        var names = core.cardNames(card);
+        var queries = [];
+        if (names[0]) queries.push({ story: names[0], page: 1 });
+        if (names[1] && core.norm(names[1]) !== core.norm(names[0])) queries.push({ story: names[1], page: 1 });
+        var found = [];
+        var next = 0;
+
+        function done() {
+          if (kind !== 'movie') return ok(found, null);
+          var m = core.matchFilms(found, card);
+          ok(m.titles, m.auto);
+        }
+
+        function step() {
+          if (next >= queries.length) return done();
+          var q = queries[next++];
+          searchPage(q, kind, function (r) {
+            found = core.mergeTitles(found, r.items);
+            if (q.page === 1 && r.count >= SEARCH_PAGE_SIZE) queries.push({ story: q.story, page: 2 });
+            if (kind === 'movie' && core.matchFilms(found, card).auto) return done();
+            step();
+          }, function (e) {
+            if (found.length) done();
+            else err(e);
+          });
+        }
+
+        step();
+      }
+
+      function episode(ep, referer) {
+        return {
+          n: ep.n,
+          title: ep.title,
+          resolve: function (ok, err) { players.ashdi(ep.file, referer, ok, err); }
+        };
+      }
+
+      function open(title, ok, err) {
+        var host = uakHost();
+        var url = host + '/engine/ajax/playlists.php?news_id=' + title.id + '&xfield=playlist&time=' + new Date().getTime();
+        srcRequest(url, { ajax: true, referer: core.rewriteHost(title.url, host) }, function (body) {
+          var voices = core.parsePlaylist(body);
+          if (!voices) return err({ code: 'playlist' });
+          for (var i = 0; i < voices.length; i++) {
+            voices[i].episodes = voices[i].episodes.map(function (ep) { return episode(ep, host + '/'); });
+          }
+          ok(voices);
+        }, uakErr(err));
+      }
+
+      return { name: 'UAKino', search: search, open: open };
+    }
+
+    var SOURCES = { uakino: makeUakino() };
+
+    // --- flow ---
+
+    function playEpisode(ctx, voice, ep) {
+      runTask(ctx.menu, function (ok, err) { ep.resolve(ok, err); }, function (r) {
+        var card = ctx.card;
+        var data = { title: (card.title || card.name || '') + ' — ' + ep.title, url: r.url, card: card };
+        if (r.quality) data.quality = r.quality;
+        log('play', r.url);
+        Lampa.Player.play(data);
+      });
+    }
+
+    // Serial Episode level goes here; a film Voice has exactly one Episode.
+    function chooseVoice(ctx, voice) {
+      playEpisode(ctx, voice, voice.episodes[0]);
+    }
+
+    function openTitle(ctx, title) {
+      runTask(ctx.menu, function (ok, err) { ctx.source.open(title, ok, err); }, function (voices) {
+        if (voices.length === 1) return chooseVoice(ctx, voices[0]);
+        ctx.menu.push({
+          name: 'Озвучка',
+          items: voices.map(function (v) { return { title: core.escapeHtml(v.name), voice: v }; }),
+          select: function (item) { chooseVoice(ctx, item.voice); }
+        });
+      });
+    }
+
     function openCard(card) {
       card = card || {};
+      var source = SOURCES.uakino;
+      var ctx = { card: card, source: source, menu: makeMenu(returnController(), source.name) };
       log('open', card.id, card.title || card.name, netMode());
+      runTask(ctx.menu, function (ok, err) { source.search(card, ok, err); }, function (titles, auto) {
+        if (!titles.length) {
+          noty(core.errorText({ code: 'notfound' }));
+          return ctx.menu.reshow();
+        }
+        if (auto) return openTitle(ctx, auto);
+        ctx.menu.push({
+          name: 'Тайтл',
+          items: titles.map(function (t) { return { title: core.escapeHtml(core.titleLabel(t)), item: t }; }),
+          select: function (it) { openTitle(ctx, it.item); }
+        });
+      });
     }
+
+    // --- init ---
 
     function onButton(card) {
       if (!netMode()) {

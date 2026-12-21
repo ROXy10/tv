@@ -62,6 +62,10 @@ test('rewriteHost: other hosts are left alone', function () {
   assert.equal(core.rewriteHost('https://notuakino.best/x', 'https://uakino.club'), 'https://notuakino.best/x');
 });
 
+test('escapeHtml: site text is safe for Select templates and their String.replace', function () {
+  assert.equal(core.escapeHtml('<b>"A" & $1</b>'), '&lt;b&gt;&quot;A&quot; &amp; &#36;1&lt;/b&gt;');
+});
+
 test('errorText: Noty text per error', function () {
   assert.equal(core.errorText({ code: 'notfound' }), 'нічого не знайдено');
   assert.equal(core.errorText({ code: 'playlist' }), 'плейлист не отримано');

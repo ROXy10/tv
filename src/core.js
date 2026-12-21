@@ -95,6 +95,12 @@ var UAKCore = (function () {
     return el ? String(el.textContent).replace(/\s+/g, ' ').trim() : '';
   }
 
+  // Select templates and Noty insert raw HTML; "$" would also be mangled by Template's String.replace.
+  function escapeHtml(s) {
+    return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;').replace(/\$/g, '&#36;');
+  }
+
   /** Protocol-relative //host/... becomes https://host/... */
   function abs(url) {
     url = String(url || '').trim();
@@ -337,6 +343,7 @@ var UAKCore = (function () {
     classifyError: classifyError,
     bodyError: bodyError,
     abs: abs,
+    escapeHtml: escapeHtml,
     parseSearch: parseSearch,
     norm: norm,
     cardKind: cardKind,
