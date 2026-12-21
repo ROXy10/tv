@@ -22,6 +22,11 @@ test('dist is the build of src/core.js + src/plugin.js (run npm run build)', fun
   assert.equal(read('dist/uakino-lite.js'), read('src/core.js') + read('src/plugin.js'));
 });
 
+test('§7: dist is at most 60 KB unminified', function () {
+  var size = fs.statSync(path.join(ROOT, 'dist/uakino-lite.js')).size;
+  assert.ok(size <= 60 * 1024, 'dist/uakino-lite.js is ' + size + ' bytes');
+});
+
 test('dist boots in a browser-like context and adds the button', function () {
   var h = makeEnv({ platform: 'browser' });
   var sandbox = h.env;
