@@ -1,5 +1,5 @@
 'use strict';
-// Serial flow through the fake Lampa: Сезон → Озвучка → Серія, own Back stack, lazy playlist (SPEC §4.3, §4.7, §4.8).
+// Serial flow through the fake Lampa: the Series screen instead of Select levels, lazy playlist (SPEC §4.3, §4.7, §4.8).
 var test = require('node:test');
 var assert = require('node:assert/strict');
 var fixture = require('./helpers/fixtures.js');
@@ -101,7 +101,111 @@ function serialPlaylist(voices) {
     '<div class="playlists-videos"><div class="playlists-items"><ul>' + videos + '</ul></div></div></div>' });
 }
 
-test('without a saved choice the screen shows the first Ukrainian Voice, not an original listed before it', function () {
+test('an ambiguous serial search keeps the «Тайтл» menu; the picked Title opens the Series screen', function () {
+  var h = boot();
+  // Only partial name matches: no Season keeps the Card name, so the results are ranked as for a film.
+  h.respond({ ok: fixture('search-walking-dead.html') });
+  h.respond({ ok: EMPTY_SEARCH });
+  h.respond({ ok: fixture('search-walking-dead-p2.html') });
+  press(h, { id: 7, name: 'Мерці', original_name: 'Dead', first_air_date: '2010-10-31' });
+  var menu = h.lastSelect();
+  assert.equal(menu.title, 'UAKino — Тайтл');
+  assert.equal(h.activeComponent(), 'full');
+  h.respond({ ok: fixture('playlists-serial.json') });
+  menu.onSelect(menu.items[0]);
+  assert.equal(h.activeComponent(), 'uak_series');
+  assert.equal(names(h).length, 6);
+  h.key('back');
+  assert.equal(h.activeComponent(), 'full');
+  loaderBalanced(h);
+});
+
+test('an error before the screen behaves as before: Noty, no screen, back on the Card screen', function () {
+  var h = boot();
+  h.respond({ ok: fixture('search-walking-dead.html') });
+  h.respond({ ok: EMPTY_SEARCH });
+  h.respond({ ok: fixture('search-walking-dead-p2.html') });
+  h.respond({ ok: '{"success":false,"message":"ERR_NOT_DATA"}' });
+  h.respond({ err: [{ status: 403, message: 'request error: 403' }] });
+  press(h, TWD);
+  assert.equal(h.calls.net.length, 5, 'playlists.php, then the Title page (§4.4)');
+  assert.equal(h.activeComponent(), 'full');
+  assert.equal(h.calls.activity.length, 0);
+  assert.deepEqual(h.calls.noty.slice(-1), ['UAKino: плейлист не отримано']);
+  assert.equal(h.calls.toggle[h.calls.toggle.length - 1], 'full_start');
+  loaderBalanced(h);
+});
+
+test('cancelling the loader while the playlist loads returns to the Card screen, no screen opens', function () {
+  var h = boot();
+  h.respond({ ok: fixture('search-walking-dead.html') });
+  h.respond({ ok: EMPTY_SEARCH });
+  h.respond({ ok: fixture('search-walking-dead-p2.html') });
+  // playlists.php gets no answer yet.
+  press(h, TWD);
+  assert.equal(h.calls.net.length, 4);
+  h.cancelLoading();
+  assert.equal(h.activeComponent(), 'full');
+  assert.equal(h.calls.activity.length, 0);
+  assert.equal(h.calls.toggle[h.calls.toggle.length - 1], 'full_start');
+  loaderBalanced(h);
+});
+
+test('the screen is a Lampa activity whose object stays JSON-safe: the Card and an id, no Voices', function () {
+  var h = boot();
+  searchWalkingDead(h);
+  var object = h.calls.activity[0].object;
+  assert.equal(object.component, 'uak_series');
+  assert.equal(object.title, 'Ходячі мерці');
+  assert.equal(object.card, TWD);
+  // Core saves the object to Storage 'activity' (without activity / props / params) as JSON.
+  var saved = JSON.parse(JSON.stringify(Object.assign({}, object, { activity: undefined })));
+  assert.deepEqual(Object.keys(saved).sort(), ['card', 'component', 'title', 'uak_screen', 'url']);
+});
+
+test('a screen restored by Lampa after a restart has no data: it stays empty and Back still leaves it', function () {
+  var h = boot();
+  h.Lampa.Activity.push({ url: '', title: 'x', component: 'uak_series', card: TWD, uak_screen: 999 });
+  assert.equal(h.screen().find('.uak-ep').length, 0);
+  h.key('back');
+  assert.equal(h.activeComponent(), 'full');
+});
+
+test('the screen styles go in once, with the flag button ones', function () {
+  var h = boot();
+  create(h.env).start();
+  var style = h.$('head style#uak-style');
+  assert.equal(style.length, 1);
+  assert.match(style.text(), /\.uak-ep\{/);
+  assert.match(style.text(), /uak-flag/);
+});
+
+test('the header comes from the Card alone: poster, name, original · year · Source, description; no requests', function () {
+  var h = boot();
+  var card = Object.assign({}, TWD, { poster_path: '/p.jpg', backdrop_path: '/b.jpg', overview: 'Шериф <Рік> прокидається.' });
+  h.respond({ ok: fixture('search-walking-dead.html') });
+  h.respond({ ok: EMPTY_SEARCH });
+  h.respond({ ok: fixture('search-walking-dead-p2.html') });
+  h.respond({ ok: fixture('playlists-serial.json') });
+  press(h, card);
+  assert.equal(h.calls.net.length, 4, 'the screen itself requests nothing');
+  var head = h.screen().find('.uak-series__head');
+  assert.equal(head.find('img').attr('src'), 'https://image.tmdb.test/t/p/w300/p.jpg');
+  assert.equal(head.find('.uak-series__title').text(), 'Ходячі мерці');
+  assert.equal(head.find('.uak-series__meta').text(), 'The Walking Dead · 2010 · UAKino');
+  assert.equal(head.find('.uak-series__descr').text(), 'Шериф <Рік> прокидається.');
+  assert.match(cards(h).first().find('.uak-ep__img').attr('style'), /background-image: url\("?https:\/\/image\.tmdb\.test\/t\/p\/w300\/b\.jpg"?\)/);
+});
+
+test('a Card without images or overview still opens the screen, with no img and no background', function () {
+  var h = boot();
+  searchWalkingDead(h);
+  assert.equal(h.screen().find('.uak-series__head img').length, 0);
+  assert.equal(cards(h).first().find('.uak-ep__img').attr('style'), undefined);
+  assert.equal(h.screen().find('.uak-series__descr').text(), '');
+});
+
+test('T6: several Voices, no saved choice → the grid of the first Ukrainian Voice, not an original listed before it', function () {
   var h = boot();
   searchWalkingDead(h, { ok: serialPlaylist(['Субтитри (1-2)', 'DniproFilm (1-2)', 'Оригінал (1-2)', 'Кіно (1-2)']) });
   assert.deepEqual(names(h), ['Серія 1', 'Серія 2']);

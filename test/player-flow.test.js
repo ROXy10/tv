@@ -16,26 +16,19 @@ function boot(opts) {
   return h;
 }
 
-function pick(h, title) {
-  var s = h.lastSelect();
-  var item = s.items.filter(function (i) { return i.title === title; })[0];
-  assert.ok(item, 'menu item ' + title);
-  s.onSelect(item);
-}
-
-// The Walking Dead, Season 1, DniproFilm (6 Episodes) → Серія <n>.
+// The Walking Dead: the Series screen opens on Season 1, DniproFilm (6 Episodes) → OK on card <n>.
 function playEpisode(h, n) {
   h.respond({ ok: fixture('search-walking-dead.html') });
   h.respond({ ok: EMPTY_SEARCH });
   h.respond({ ok: fixture('search-walking-dead-p2.html') });
+  h.respond({ ok: fixture('playlists-serial.json') });
   var root = h.cardRoot();
   h.openCard(root, TWD);
   root.find('.view--uak').trigger('hover:enter');
-  h.respond({ ok: fixture('playlists-serial.json') });
-  pick(h, 'Сезон 1 (2010)');
-  pick(h, 'DniproFilm (1-6)');
+  assert.equal(h.activeComponent(), 'uak_series');
   h.respond({ ok: fixture('ashdi-serial.html') });
-  pick(h, 'Серія ' + n);
+  for (var i = 1; i < n; i++) h.key('right');
+  h.key('enter');
   return h.calls.play[0];
 }
 

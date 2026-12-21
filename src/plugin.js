@@ -559,6 +559,8 @@
     // --- Series screen (Екран Серій, §4.7): a Lampa activity for serial Cards ---
 
     var SCREEN = 'uak_series';
+    var EYE = '<svg class="uak-ep__eye" viewBox="0 0 24 24" fill="currentColor"><path d="M12 5C6 5 2 12 2 12s4 7 10 7 10-7 ' +
+      '10-7-4-7-10-7zm0 11a4 4 0 110-8 4 4 0 010 8z"/></svg>';
     // Lampa stores the activity object as JSON, so the live data stays here, keyed by uak_screen.
     var screens = {};
     var screenSeq = 0;
@@ -579,21 +581,44 @@
       var grid = $('<div class="uak-series__grid"></div>');
       var last = null;
 
+      // Card data only: Api.img builds an image URL on the host Lampa already loads posters from.
+      function head(card, sourceName) {
+        var el = $('<div class="uak-series__head"><div class="uak-series__poster"></div><div class="uak-series__info">' +
+          '<div class="uak-series__title"></div><div class="uak-series__meta"></div><div class="uak-series__descr"></div></div></div>');
+        if (card.poster_path) el.find('.uak-series__poster').append($('<img>').attr('src', Lampa.Api.img(card.poster_path, 'w300')));
+        el.find('.uak-series__title').text(core.cardNames(card)[0]);
+        el.find('.uak-series__meta').text(core.cardMeta(card, sourceName));
+        el.find('.uak-series__descr').text(card.overview || '');
+        return el;
+      }
+
       function draw(ctx, voice) {
         grid.empty();
         last = null;
         var meta = core.episodeMeta(ctx.title, voice);
+        var backdrop = ctx.card.backdrop_path ? Lampa.Api.img(ctx.card.backdrop_path, 'w300') : '';
         voice.episodes.forEach(function (ep) {
-          var el = $('<div class="uak-ep selector"><div class="uak-ep__img"></div><div class="uak-ep__num"></div>' +
+          var view = timeline(ctx, ep);
+          var el = $('<div class="uak-ep selector"><div class="uak-ep__img"></div><div class="uak-ep__num"></div>' + EYE +
             '<div class="uak-ep__body"><div class="uak-ep__name"></div><div class="uak-ep__meta"></div></div></div>');
+          el.attr('data-uak-hash', view.hash).toggleClass('uak-ep--watched', core.watched(view.percent));
+          if (backdrop) el.find('.uak-ep__img').css('background-image', 'url("' + backdrop + '")');
           el.find('.uak-ep__num').text(ep.n);
           el.find('.uak-ep__name').text(ep.title);
           el.find('.uak-ep__meta').text(meta);
+          // Core Timeline.update redraws this bar by data-hash after the Програвач saves progress.
+          el.find('.uak-ep__body').append(Lampa.Timeline.render(view));
           el.on('hover:focus', function () { last = el[0]; });
           // A failure leaves the Noty; Loading.stop returns to this controller, so focus stays on the card.
           el.on('hover:enter', function () { playEpisode(ctx, voice, ep); });
           grid.append(el);
         });
+      }
+
+      // The bar redraws itself; the eye is ours.
+      function onTimeline(e) {
+        var d = (e && e.data) || {};
+        grid.find('.uak-ep[data-uak-hash="' + d.hash + '"]').toggleClass('uak-ep--watched', core.watched(d.road && d.road.percent));
       }
 
       // Arrows past the screen edge go where Lampa sends them from any content.
@@ -606,8 +631,9 @@
         // Restored after a restart, the screen has no data and stays empty.
         if (!data) return;
         var ctx = { card: data.card, source: data.source, title: data.title, menu: { reshow: function () {} } };
-        html.append(grid);
+        html.append(head(data.card, data.source.name), grid);
         draw(ctx, data.voices[Math.max(0, core.pickVoice(data.voices, savedChoice(data.card)))]);
+        Lampa.Timeline.listener.follow('update', onTimeline);
       };
 
       this.start = function () {
@@ -628,7 +654,10 @@
       this.pause = function () {};
       this.stop = function () {};
       this.render = function (js) { return js ? html[0] : html; };
-      this.destroy = function () { html.remove(); };
+      this.destroy = function () {
+        Lampa.Timeline.listener.remove('update', onTimeline);
+        html.remove();
+      };
     }
 
     // --- init ---
@@ -704,9 +733,24 @@
     var FLAG_CSS = '.full-start-new__buttons .full-start__button.uak-flag.selector span{display:inline}' +
       '.full-start__button.uak-flag>svg{height:1em;border-radius:0.15em}';
 
+    // Series screen: 4 cards a row, the Card backdrop dimmed under a big Episode number.
+    var SCREEN_CSS = '.uak-series{padding:1.5em 2em}.uak-series__head{display:flex;margin-bottom:1.5em}' +
+      '.uak-series__poster{width:9em;flex-shrink:0;margin-right:1.5em}.uak-series__poster img{width:100%;border-radius:.5em}' +
+      '.uak-series__title{font-size:2.2em;font-weight:600}.uak-series__meta{opacity:.7;margin:.4em 0 .8em}' +
+      '.uak-series__descr{opacity:.8;line-height:1.4;max-height:5.6em;overflow:hidden}' +
+      '.uak-series__grid{display:flex;flex-wrap:wrap;margin:0 -.5em}' +
+      '.uak-ep{position:relative;width:calc(25% - 1em);margin:.5em;border-radius:.6em;overflow:hidden;background:#1d1d1d}' +
+      '.uak-ep.focus{box-shadow:0 0 0 .25em #fff}' +
+      '.uak-ep__img{padding-top:56%;background-size:cover;background-position:center;opacity:.35}' +
+      '.uak-ep__num{position:absolute;top:.15em;left:.35em;font-size:3.4em;font-weight:700}' +
+      '.uak-ep__eye{position:absolute;top:.6em;right:.6em;width:1.6em;height:1.6em;display:none}' +
+      '.uak-ep--watched .uak-ep__eye{display:block}' +
+      '.uak-ep__body{position:absolute;left:0;right:0;bottom:0;padding:.6em .8em}' +
+      '.uak-ep__name{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.uak-ep__meta{opacity:.7;font-size:.85em}';
+
     function addStyle() {
       var $ = env.$ || env.jQuery;
-      if (!$('#uak-style').length) $('head').append($('<style id="uak-style"></style>').text(FLAG_CSS));
+      if (!$('#uak-style').length) $('head').append($('<style id="uak-style"></style>').text(FLAG_CSS + SCREEN_CSS));
     }
 
     function init() {
