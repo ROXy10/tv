@@ -220,10 +220,11 @@ test('a failing later search request keeps what was already found', function () 
   assert.equal(h.lastSelect().title, 'UAKino — Тайтл');
 });
 
-test('playlists.php answering "Error" → "плейлист не отримано"', function () {
+test('playlists.php answering "Error" and an empty Title page → "плейлист не отримано"', function () {
   var h = boot();
   h.respond({ ok: fixture('search-dune-uk.html') });
   h.respond({ ok: 'Error' });
+  h.respond({ ok: fixture('title-film.html') });
   press(h, DUNE2);
   assert.deepEqual(h.calls.noty, ['UAKino: плейлист не отримано']);
   assert.deepEqual(h.calls.toggle, ['full_start']);

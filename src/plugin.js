@@ -205,6 +205,7 @@
     // --- sources (SPEC §3): search(card, ok(titles, auto), err), open(title, ok(voices), err) ---
 
     var SEARCH_PAGE_SIZE = 10;
+    var ACCEPT_LANGUAGE = 'uk,en;q=0.8';
 
     function makeUakino() {
       function uakErr(err) {
@@ -266,17 +267,54 @@
         };
       }
 
+      function logOthers(urls) {
+        for (var i = 0; i < urls.length; i++) log('skipped: player not supported', urls[i]);
+      }
+
+      // playlists.php → on failure the Title page: player on it → xfield from data-xfname → ashdi iframe (§4.4).
       function open(title, ok, err) {
         var host = uakHost();
-        var url = host + '/engine/ajax/playlists.php?news_id=' + title.id + '&xfield=playlist&time=' + new Date().getTime();
-        srcRequest(url, { ajax: true, referer: core.rewriteHost(title.url, host) }, function (body) {
-          var voices = core.parsePlaylist(body);
-          if (!voices) return err({ code: 'playlist' });
+        var page = core.rewriteHost(title.url, host);
+
+        function done(voices) {
           for (var i = 0; i < voices.length; i++) {
             voices[i].episodes = voices[i].episodes.map(function (ep) { return episode(ep, host + '/'); });
           }
           ok(voices);
-        }, uakErr(err));
+        }
+
+        function noPlaylist() {
+          err({ code: 'playlist' });
+        }
+
+        function playlist(xfield, fail) {
+          var url = host + '/engine/ajax/playlists.php?news_id=' + title.id + '&xfield=' + encodeURIComponent(xfield) +
+            '&time=' + new Date().getTime();
+          srcRequest(url, { ajax: true, referer: page }, function (body) {
+            logOthers(core.otherPlayers(body));
+            var voices = core.parsePlaylist(body);
+            if (voices) done(voices);
+            else fail();
+          }, function () { fail(); });
+        }
+
+        function titlePage() {
+          log('playlist empty, trying the Title page', page);
+          // Without Accept-Language Cloudflare answers Title pages with a challenge (403).
+          srcRequest(page, { referer: host + '/', headers: { 'Accept-Language': ACCEPT_LANGUAGE } }, function (html) {
+            var p = core.parseTitlePage(html);
+            logOthers(p.others);
+            if (p.player) return done(p.player);
+            if (p.xfield) return playlist(p.xfield, function () { return p.iframe ? done(p.iframe) : noPlaylist(); });
+            if (p.iframe) return done(p.iframe);
+            noPlaylist();
+          }, function (e) {
+            log('Title page failed', e.status);
+            noPlaylist();
+          });
+        }
+
+        playlist('playlist', titlePage);
       }
 
       return { name: 'UAKino', search: search, open: open };
