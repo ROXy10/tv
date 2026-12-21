@@ -218,6 +218,41 @@ var UAKCore = (function () {
     return { titles: scored.slice(0, MENU_MAX).map(function (x) { return x.t; }), auto: auto };
   }
 
+  function sameName(title, names) {
+    var variants = String(title.title || '').split(' / ');
+    for (var i = 0; i < variants.length; i++) {
+      if (nameScore(norm(variants[i]), names) === 3) return true;
+    }
+    return false;
+  }
+
+  /**
+   * Serial Titles → { titles: Seasons by number labelled "Сезон N (рік)", auto: the only Season or null, level: 'Сезон' };
+   * no Season left → all results ranked as for a film, level 'Тайтл'.
+   */
+  function groupSeasons(items, card) {
+    var names = cardNames(card).map(norm);
+    var minYear = cardYear(card) ? cardYear(card) - 1 : 0;
+    var seasons = [];
+    for (var i = 0; i < items.length; i++) {
+      if (!sameName(items[i], names) || (items[i].year && items[i].year < minYear)) continue;
+      var t = {};
+      for (var k in items[i]) {
+        if (items[i].hasOwnProperty(k)) t[k] = items[i][k];
+      }
+      t.season = t.season || 1;
+      t.label = 'Сезон ' + t.season + (t.year ? ' (' + t.year + ')' : '');
+      seasons.push({ t: t, i: i });
+    }
+    if (!seasons.length) {
+      var m = matchFilms(items, card);
+      return { titles: m.titles, auto: null, level: 'Тайтл' };
+    }
+    seasons.sort(function (a, b) { return a.t.season - b.t.season || a.i - b.i; });
+    var titles = seasons.map(function (x) { return x.t; });
+    return { titles: titles, auto: titles.length === 1 ? titles[0] : null, level: 'Сезон' };
+  }
+
   function titleLabel(t) {
     return t.year ? t.title + ' (' + t.year + ')' : t.title;
   }
@@ -262,6 +297,39 @@ var UAKCore = (function () {
     return out;
   }
 
+  function episodeOf(li, i) {
+    var title = text(li);
+    var m = /(\d+)/.exec(title);
+    return { n: m ? parseInt(m[1], 10) : i + 1, title: title, file: abs(li.getAttribute('data-file')) };
+  }
+
+  // Nested levels (0_1 → 0_1_2): the leaf's name is its ancestors' names joined with " · ".
+  function leafName(lists, id) {
+    var names = [];
+    for (var i = 0; i < lists.length; i++) {
+      var other = lists[i].getAttribute('data-id');
+      if (other === id || id.indexOf(other + '_') === 0) names.push(text(lists[i]));
+    }
+    return names.join(' · ');
+  }
+
+  // Serial: Voices are li[data-id] of .playlists-lists, an Episode belongs to the Voice with its data-id.
+  function serialVoices(root, lists) {
+    var lis = toArray(root.querySelectorAll('.playlists-videos li[data-file][data-id]'));
+    var out = [];
+    for (var i = 0; i < lists.length; i++) {
+      var id = lists[i].getAttribute('data-id');
+      var episodes = [];
+      for (var j = 0; j < lis.length; j++) {
+        if (lis[j].getAttribute('data-id') !== id) continue;
+        var ep = episodeOf(lis[j], episodes.length);
+        if (playerOf(ep.file)) episodes.push(ep);
+      }
+      if (episodes.length) out.push(voice(leafName(lists, id), episodes));
+    }
+    return out;
+  }
+
   /** playlists.php body → [Voice] with Episode.file instead of resolve; null when there is no playlist. */
   function parsePlaylist(body) {
     var data;
@@ -272,9 +340,8 @@ var UAKCore = (function () {
     }
     if (!data || data.success !== true || !data.response) return null;
     var root = doc(data.response);
-    // Serial layout (Voices in .playlists-lists) belongs to the serial flow.
-    if (root.querySelector('.playlists-lists li[data-id]')) return null;
-    var voices = filmVoices(root);
+    var lists = toArray(root.querySelectorAll('.playlists-lists li[data-id]'));
+    var voices = lists.length ? serialVoices(root, lists) : filmVoices(root);
     return voices.length ? voices : null;
   }
 
@@ -330,6 +397,18 @@ var UAKCore = (function () {
       iframe: iframe.length ? iframe : null,
       others: prepared ? others.concat(otherFiles(prepared)) : others
     };
+  }
+
+  // --- menu (§4.7) ---
+
+  /** Ukrainian Voices first, then original / subtitles, each group in source order. */
+  function orderVoices(voices) {
+    return voices.filter(function (v) { return !v.original; })
+      .concat(voices.filter(function (v) { return v.original; }));
+  }
+
+  function voiceLabel(v) {
+    return v.original ? v.name + ' · оригінал / субтитри' : v.name;
   }
 
   // --- players (§4.8) ---
@@ -404,12 +483,15 @@ var UAKCore = (function () {
     cardNames: cardNames,
     scoreTitle: scoreTitle,
     matchFilms: matchFilms,
+    groupSeasons: groupSeasons,
     titleLabel: titleLabel,
     mergeTitles: mergeTitles,
     studioKey: studioKey,
     parsePlaylist: parsePlaylist,
     parseTitlePage: parseTitlePage,
     otherPlayers: otherPlayers,
+    orderVoices: orderVoices,
+    voiceLabel: voiceLabel,
     quality: quality,
     extractAshdiFile: extractAshdiFile,
     hostOf: hostOf,
@@ -624,7 +706,7 @@ if (typeof module !== 'undefined' && module.exports) module.exports = UAKCore;
       }
     };
 
-    // --- sources (SPEC §3): search(card, ok(titles, auto), err), open(title, ok(voices), err) ---
+    // --- sources (SPEC §3): search(card, ok(titles, auto, level), err), open(title, ok(voices), err) ---
 
     var SEARCH_PAGE_SIZE = 10;
     var ACCEPT_LANGUAGE = 'uk,en;q=0.8';
@@ -659,9 +741,8 @@ if (typeof module !== 'undefined' && module.exports) module.exports = UAKCore;
         var next = 0;
 
         function done() {
-          if (kind !== 'movie') return ok(found, null);
-          var m = core.matchFilms(found, card);
-          ok(m.titles, m.auto);
+          var m = kind === 'movie' ? core.matchFilms(found, card) : core.groupSeasons(found, card);
+          ok(m.titles, m.auto, m.level);
         }
 
         function step() {
@@ -746,27 +827,67 @@ if (typeof module !== 'undefined' && module.exports) module.exports = UAKCore;
 
     // --- flow ---
 
+    // The Programme plays a playlist item as is, so each item carries its own title and card.
+    function playItem(ctx, ep) {
+      var card = ctx.card;
+      return { title: (card.title || card.name || '') + ' — ' + ep.title, card: card };
+    }
+
+    function setStream(item, r) {
+      item.url = r.url;
+      if (r.quality) item.quality = r.quality;
+    }
+
+    // Lampa ignores every later lazy item until call() runs, so it runs on failure too.
+    function lazyUrl(item, ep) {
+      return function (call) {
+        ep.resolve(function (r) {
+          setStream(item, r);
+          call();
+        }, function (e) {
+          log('lazy resolve failed', ep.title, e && (e.code || e.status));
+          item.url = '';
+          call();
+        });
+      };
+    }
+
     function playEpisode(ctx, voice, ep) {
       runTask(ctx.menu, function (ok, err) { ep.resolve(ok, err); }, function (r) {
-        var card = ctx.card;
-        var data = { title: (card.title || card.name || '') + ' — ' + ep.title, url: r.url, card: card };
-        if (r.quality) data.quality = r.quality;
+        var data = playItem(ctx, ep);
+        setStream(data, r);
+        // The external Programme sees only data.playlist (string urls), the built-in one also Player.playlist.
+        var list = voice.episodes.length > 1 ? voice.episodes.map(function (e) {
+          var item = playItem(ctx, e);
+          if (e === ep) setStream(item, r);
+          else item.url = lazyUrl(item, e);
+          return item;
+        }) : null;
+        if (list) data.playlist = list;
         log('play', r.url);
         Lampa.Player.play(data);
+        if (list) Lampa.Player.playlist(list);
       });
     }
 
-    // Serial Episode level goes here; a film Voice has exactly one Episode.
+    // A film Voice has one Episode and plays at once.
     function chooseVoice(ctx, voice) {
-      playEpisode(ctx, voice, voice.episodes[0]);
+      if (voice.episodes.length === 1) return playEpisode(ctx, voice, voice.episodes[0]);
+      ctx.menu.push({
+        name: 'Серія',
+        items: voice.episodes.map(function (ep) { return { title: core.escapeHtml(ep.title), ep: ep }; }),
+        select: function (item) { playEpisode(ctx, voice, item.ep); }
+      });
     }
 
     function openTitle(ctx, title) {
       runTask(ctx.menu, function (ok, err) { ctx.source.open(title, ok, err); }, function (voices) {
+        ctx.title = title;
+        voices = core.orderVoices(voices);
         if (voices.length === 1) return chooseVoice(ctx, voices[0]);
         ctx.menu.push({
           name: 'Озвучка',
-          items: voices.map(function (v) { return { title: core.escapeHtml(v.name), voice: v }; }),
+          items: voices.map(function (v) { return { title: core.escapeHtml(core.voiceLabel(v)), voice: v }; }),
           select: function (item) { chooseVoice(ctx, item.voice); }
         });
       });
@@ -777,15 +898,15 @@ if (typeof module !== 'undefined' && module.exports) module.exports = UAKCore;
       var source = SOURCES.uakino;
       var ctx = { card: card, source: source, menu: makeMenu(returnController(), source.name) };
       log('open', card.id, card.title || card.name, netMode());
-      runTask(ctx.menu, function (ok, err) { source.search(card, ok, err); }, function (titles, auto) {
+      runTask(ctx.menu, function (ok, err) { source.search(card, ok, err); }, function (titles, auto, level) {
         if (!titles.length) {
           noty(core.errorText({ code: 'notfound' }));
           return ctx.menu.reshow();
         }
         if (auto) return openTitle(ctx, auto);
         ctx.menu.push({
-          name: 'Тайтл',
-          items: titles.map(function (t) { return { title: core.escapeHtml(core.titleLabel(t)), item: t }; }),
+          name: level || 'Тайтл',
+          items: titles.map(function (t) { return { title: core.escapeHtml(t.label || core.titleLabel(t)), item: t }; }),
           select: function (it) { openTitle(ctx, it.item); }
         });
       });

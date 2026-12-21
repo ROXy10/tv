@@ -218,6 +218,41 @@ var UAKCore = (function () {
     return { titles: scored.slice(0, MENU_MAX).map(function (x) { return x.t; }), auto: auto };
   }
 
+  function sameName(title, names) {
+    var variants = String(title.title || '').split(' / ');
+    for (var i = 0; i < variants.length; i++) {
+      if (nameScore(norm(variants[i]), names) === 3) return true;
+    }
+    return false;
+  }
+
+  /**
+   * Serial Titles → { titles: Seasons by number labelled "Сезон N (рік)", auto: the only Season or null, level: 'Сезон' };
+   * no Season left → all results ranked as for a film, level 'Тайтл'.
+   */
+  function groupSeasons(items, card) {
+    var names = cardNames(card).map(norm);
+    var minYear = cardYear(card) ? cardYear(card) - 1 : 0;
+    var seasons = [];
+    for (var i = 0; i < items.length; i++) {
+      if (!sameName(items[i], names) || (items[i].year && items[i].year < minYear)) continue;
+      var t = {};
+      for (var k in items[i]) {
+        if (items[i].hasOwnProperty(k)) t[k] = items[i][k];
+      }
+      t.season = t.season || 1;
+      t.label = 'Сезон ' + t.season + (t.year ? ' (' + t.year + ')' : '');
+      seasons.push({ t: t, i: i });
+    }
+    if (!seasons.length) {
+      var m = matchFilms(items, card);
+      return { titles: m.titles, auto: null, level: 'Тайтл' };
+    }
+    seasons.sort(function (a, b) { return a.t.season - b.t.season || a.i - b.i; });
+    var titles = seasons.map(function (x) { return x.t; });
+    return { titles: titles, auto: titles.length === 1 ? titles[0] : null, level: 'Сезон' };
+  }
+
   function titleLabel(t) {
     return t.year ? t.title + ' (' + t.year + ')' : t.title;
   }
@@ -262,6 +297,39 @@ var UAKCore = (function () {
     return out;
   }
 
+  function episodeOf(li, i) {
+    var title = text(li);
+    var m = /(\d+)/.exec(title);
+    return { n: m ? parseInt(m[1], 10) : i + 1, title: title, file: abs(li.getAttribute('data-file')) };
+  }
+
+  // Nested levels (0_1 → 0_1_2): the leaf's name is its ancestors' names joined with " · ".
+  function leafName(lists, id) {
+    var names = [];
+    for (var i = 0; i < lists.length; i++) {
+      var other = lists[i].getAttribute('data-id');
+      if (other === id || id.indexOf(other + '_') === 0) names.push(text(lists[i]));
+    }
+    return names.join(' · ');
+  }
+
+  // Serial: Voices are li[data-id] of .playlists-lists, an Episode belongs to the Voice with its data-id.
+  function serialVoices(root, lists) {
+    var lis = toArray(root.querySelectorAll('.playlists-videos li[data-file][data-id]'));
+    var out = [];
+    for (var i = 0; i < lists.length; i++) {
+      var id = lists[i].getAttribute('data-id');
+      var episodes = [];
+      for (var j = 0; j < lis.length; j++) {
+        if (lis[j].getAttribute('data-id') !== id) continue;
+        var ep = episodeOf(lis[j], episodes.length);
+        if (playerOf(ep.file)) episodes.push(ep);
+      }
+      if (episodes.length) out.push(voice(leafName(lists, id), episodes));
+    }
+    return out;
+  }
+
   /** playlists.php body → [Voice] with Episode.file instead of resolve; null when there is no playlist. */
   function parsePlaylist(body) {
     var data;
@@ -272,9 +340,8 @@ var UAKCore = (function () {
     }
     if (!data || data.success !== true || !data.response) return null;
     var root = doc(data.response);
-    // Serial layout (Voices in .playlists-lists) belongs to the serial flow.
-    if (root.querySelector('.playlists-lists li[data-id]')) return null;
-    var voices = filmVoices(root);
+    var lists = toArray(root.querySelectorAll('.playlists-lists li[data-id]'));
+    var voices = lists.length ? serialVoices(root, lists) : filmVoices(root);
     return voices.length ? voices : null;
   }
 
@@ -330,6 +397,18 @@ var UAKCore = (function () {
       iframe: iframe.length ? iframe : null,
       others: prepared ? others.concat(otherFiles(prepared)) : others
     };
+  }
+
+  // --- menu (§4.7) ---
+
+  /** Ukrainian Voices first, then original / subtitles, each group in source order. */
+  function orderVoices(voices) {
+    return voices.filter(function (v) { return !v.original; })
+      .concat(voices.filter(function (v) { return v.original; }));
+  }
+
+  function voiceLabel(v) {
+    return v.original ? v.name + ' · оригінал / субтитри' : v.name;
   }
 
   // --- players (§4.8) ---
@@ -404,12 +483,15 @@ var UAKCore = (function () {
     cardNames: cardNames,
     scoreTitle: scoreTitle,
     matchFilms: matchFilms,
+    groupSeasons: groupSeasons,
     titleLabel: titleLabel,
     mergeTitles: mergeTitles,
     studioKey: studioKey,
     parsePlaylist: parsePlaylist,
     parseTitlePage: parseTitlePage,
     otherPlayers: otherPlayers,
+    orderVoices: orderVoices,
+    voiceLabel: voiceLabel,
     quality: quality,
     extractAshdiFile: extractAshdiFile,
     hostOf: hostOf,
