@@ -346,6 +346,7 @@ X-API-Key: <sha256hex(ANIHUB_SALT + '_' + YYYY-MM-DD за UTC)>
 - Частини одного сезону продовжують `episode_number` (4805: 13–22), а `display_episode_number` починається з 1. Тому `Episode.n` = `episode_number` (прогрес двох частин не перетинається), а текст пункту — `title` або «Серія `display_episode_number`».
 - `studio_slug` буває порожнім рядком (група субтитрів у 4826) — тоді береться нормалізована `studio_name`.
 - OVA «Без жалю» (4997) є лише в moonanime — приклад A9.
+- Посилання Серії не на хості свого Плеєра (`ashdi.vip` / `fenixplay.xyz`, §6) — Серію пропускаємо, під `uak_debug` логуємо `skipped: player not supported <url>`.
 - Немає жодної Серії ashdi → «посилання на відео не знайдено» (A9). `episode-sources` → 404 → «AniHub змінив доступ до плеєрів»; помилки мережі AniHub мають `site: 'anihub'` (429 — свій текст, §4.9).
 
 **Меню «Озвучка».** Кожна пара «Студія + Плеєр» — окрема Озвучка й окремий пункт: `<display_name || studio_name> · ashdi` / `· fenix`. У fenix `display_name` завжди `null`, тож там береться `studio_name`.
@@ -394,7 +395,7 @@ X-API-Key: <sha256hex(ANIHUB_SALT + '_' + YYYY-MM-DD за UTC)>
   1. GET `vod_url` → з HTML дістати `window.FENIX_PLAYLIST = {…};`. Звідти беремо `slug` і `playback.token` (діє 6 год: `exp − iat` = 21600). Також `window.FENIX_MEDIA_ACCESS={…};` → `token` (24 год, на одну Серію: `media_path_prefix` = `anime/<slug>/ep001/`). Пробіли навколо `=` різні (`FENIX_PLAYLIST = `, `FENIX_MEDIA_ACCESS=`), тож регулярний вираз — `window\.FENIX_PLAYLIST\s*=\s*(\{.*?\});` (так само для `FENIX_MEDIA_ACCESS`), кожен у своєму `<script>` в одному рядку. `FENIX_PLAYLIST.episodes` містить лише Серію цього `vod_url`. Referer не потрібен.
   2. GET `https://fenixplay.xyz/api/playback/<slug>/episodes/<edition>/<n>` із заголовком `X-Fenix-Playback: <playback.token>`; `edition` і `n` — з `FENIX_PLAYLIST.episodes[0]` (`edition` або `default_edition`, `number`), а не з AniHub. Звідти береться `episode.hls_master_url`.
      - `playback.token` прив'язаний до клієнта (claim `ctx`): з іншим `User-Agent` API відповідає 403. Тому кроки 1 і 2 йдуть з **однаковим** `User-Agent` (і з того самого пристрою). Плагін власного `User-Agent` не ставить: обидва запити йдуть через той самий `request` і мають типовий UA клієнта (`native()` на Android, `Mozilla/5.0` у dev-проксі).
-     - Немає `slug`, Серії в `FENIX_PLAYLIST.episodes`, `playback.token` або токена `FENIX_MEDIA_ACCESS` чи `hls_master_url` → «посилання на відео не знайдено», без запиту до API.
+     - Немає `slug`, Серії в `FENIX_PLAYLIST.episodes`, `playback.token` або токена `FENIX_MEDIA_ACCESS` чи `hls_master_url` → «посилання на відео не знайдено», без запиту до API. Відповідь API 200, що не є JSON, — теж «посилання на відео не знайдено».
      - Без токена — 403 `{"detail":"Open the Fenix player to access this episode"}`.
   3. URL відтворення — `hls_master_url + '&token=' + <media token>` (`hls_master_url` уже має `?v=…`; без `?` — `'?token='`). Referer не потрібен. Media-токен до `User-Agent` не прив'язаний: master з UA Програвача теж віддає 200 (живий запит 21.12.2026).
   4. Обидва запити робить `resolve` Серії, тож для сусідніх Серій плейлиста — лише коли Програвач до них дійде (§7, лінивий плейлист); 429 будь-якого з двох — Noty fenix з §4.9.
@@ -739,3 +740,7 @@ SPEC.md  GLOSSARY.md  docs/adr/
 | `User-Agent` для fenix (задача 08) | власного не ставимо: сторінка Плеєра й API йдуть через один `request` з типовим UA клієнта, тож токен збігається; media-токен від UA не залежить |
 | Номер і edition Серії для API fenix (задача 08) | з `FENIX_PLAYLIST.episodes[0]` сторінки `vod_url`, а не з `episode_number` AniHub: slug і нумерація fenix свої |
 | Озвучка fenix без токенів або без `hls_master_url` (задача 08) | «посилання на відео не знайдено»; 429 сторінки чи API — Noty fenix |
+| Тіло API fenix не JSON (рев'ю) | «посилання на відео не знайдено», як і без `hls_master_url`, а не текст status 0 |
+| Посилання AniHub не на `ashdi.vip` / `fenixplay.xyz` (рев'ю, §6) | Серію пропускаємо з логом під `uak_debug`; Озвучка без Серій зникає |
+| URL сторінки Тайтлу з пошуку не на хості `uak_host` після `rewriteHost` (рев'ю, §6) | не запитуємо: «плейлист не отримано» |
+| Noty під `uak_debug` (рев'ю, §4.10) | лише кроки й статуси (відкриття, помилка запиту, сторінка Тайтлу, скасування, відтворення); окремі запити й відповіді — лише в console |

@@ -64,6 +64,7 @@ test('fenixStreamUrl: hls_master_url + &token=<media token>', function () {
     '?v=62bae0ba-0d96-4486-9ab2-6bba6b6e5fde&token=MT');
   assert.equal(core.fenixStreamUrl('{"episode":{"hls_master_url":"https://m/x.m3u8"}}', 'MT'), 'https://m/x.m3u8?token=MT');
   assert.equal(core.fenixStreamUrl('{"episode":{}}', 'MT'), null);
+  assert.equal(core.fenixStreamUrl('<html>Bad Gateway</html>', 'MT'), null, 'a non-JSON body is no link, not a throw');
 });
 
 test('quality: one entry is still a map; plain URL is not a map', function () {

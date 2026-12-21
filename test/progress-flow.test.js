@@ -51,7 +51,7 @@ function openEpisodes(h) {
 // Lampa core: Utils.hash([season, season > 10 ? ':' : '', episode, original_name].join('')).
 var S1E2 = '12The Walking Dead';
 
-test('T10: the Episode plays with its Timeline view, so the Programme resumes from the saved position', function () {
+test('T10: the Episode plays with its Timeline view, so the Програвач resumes from the saved position', function () {
   var views = {};
   views[makeEnv.hash(S1E2)] = { percent: 25, time: 600, duration: 2400 };
   var h = boot({ views: views });

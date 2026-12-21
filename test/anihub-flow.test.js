@@ -182,6 +182,17 @@ test('an episode API answer without hls_master_url → "посилання на 
   assert.deepEqual(h.calls.noty, ['UAKino: посилання на відео не знайдено']);
 });
 
+test('a non-JSON 200 from the episode API → "посилання на відео не знайдено", not the network text', function () {
+  var h = boot();
+  toFenixEpisodes(h);
+  pick(h, 'Amanogawa · fenix');
+  h.respond({ ok: fixture('fenix-player.html') });
+  h.respond({ ok: '<html><body>Bad Gateway</body></html>' });
+  pick(h, 'Кінець пригоди');
+  assert.deepEqual(h.calls.noty, ['UAKino: посилання на відео не знайдено']);
+  loaderBalanced(h);
+});
+
 test('an AniHub Season hashes progress with its season_number from episode-sources', function () {
   var h = boot();
   h.respond({ ok: fixture('anihub-search-imdb-frieren.json') });
@@ -206,6 +217,20 @@ test('A2: an anime film auto-selects the movie entry and shows the one-item Voic
   h.respond({ ok: fixture('ashdi-film.html') });
   pick(h, 'Amanogawa · ashdi');
   assert.equal(h.calls.play.length, 1);
+});
+
+test('§6: an AniHub link off the Player host is never requested and is logged under uak_debug', function () {
+  var h = boot({ store: { uak_debug: true } });
+  h.respond({ ok: fixture('anihub-search-imdb-your-name.json') });
+  h.respond({ ok: sources([{ studio_name: 'Amanogawa', studio_slug: 'amanogawa', episodes: [
+    { episode_number: 1, url: 'https://evil.example/vod/77' }] }]) });
+  press(h, YOUR_NAME);
+  assert.deepEqual(h.calls.noty.filter(function (t) { return /не знайдено/.test(t); }),
+    ['UAKino: посилання на відео не знайдено']);
+  assert.equal(h.calls.net.length, 2);
+  assert.ok(h.calls.log.some(function (args) {
+    return args.join(' ') === 'UAK: skipped: player not supported https://evil.example/vod/77';
+  }), JSON.stringify(h.calls.log));
 });
 
 test('A4 + A11: not on AniHub → switch to UAKino replaces the stack; Back → Card screen', function () {

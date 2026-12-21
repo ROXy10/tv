@@ -14,13 +14,29 @@ var UAKCore = (function () {
     choices: 'uak_choices'
   };
   var PROXY_HEADER_PREFIX = 'X-Uak-H-';
+  // Menu level names (§4.7).
+  var LEVEL = { title: 'Тайтл', season: 'Сезон', voice: 'Озвучка', episode: 'Серія' };
+
+  // --- objects ---
+
+  function own(o, k) {
+    return Object.prototype.hasOwnProperty.call(o, k);
+  }
+
+  /** Copies src's own properties onto out, keys prefixed; returns out. */
+  function copyOwn(out, src, prefix) {
+    for (var k in src) {
+      if (own(src, k)) out[(prefix || '') + k] = src[k];
+    }
+    return out;
+  }
 
   // --- net ---
 
   function hasHeader(headers, name) {
     var low = name.toLowerCase();
     for (var k in headers) {
-      if (headers.hasOwnProperty(k) && k.toLowerCase() === low) return true;
+      if (own(headers, k) && k.toLowerCase() === low) return true;
     }
     return false;
   }
@@ -30,22 +46,10 @@ var UAKCore = (function () {
     return base + '?url=' + encodeURIComponent(url);
   }
 
-  function proxyHeaders(headers) {
-    var out = {};
-    for (var k in headers) {
-      if (headers.hasOwnProperty(k)) out[PROXY_HEADER_PREFIX + k] = headers[k];
-    }
-    return out;
-  }
-
   /** Turns request() opts into Lampa.Reguest arguments; proxy is the dev proxy address or ''. */
   function buildRequest(url, opts, proxy) {
     opts = opts || {};
-    var headers = {};
-    var src = opts.headers || {};
-    for (var k in src) {
-      if (src.hasOwnProperty(k)) headers[k] = src[k];
-    }
+    var headers = copyOwn({}, opts.headers);
     if (opts.referer) headers['Referer'] = opts.referer;
     if (opts.origin) headers['Origin'] = opts.origin;
     if (opts.ajax) headers['X-Requested-With'] = 'XMLHttpRequest';
@@ -54,7 +58,7 @@ var UAKCore = (function () {
     }
     if (proxy) {
       url = proxyUrl(proxy, url);
-      headers = proxyHeaders(headers);
+      headers = copyOwn({}, headers, PROXY_HEADER_PREFIX);
     }
     return {
       url: url,
@@ -85,6 +89,15 @@ var UAKCore = (function () {
 
   function doc(html) {
     return new DOMParser().parseFromString(html, 'text/html');
+  }
+
+  /** JSON.parse that gives null for a body that is not JSON. */
+  function parseJson(s) {
+    try {
+      return JSON.parse(s);
+    } catch (e) {
+      return null;
+    }
   }
 
   function toArray(list) {
@@ -198,37 +211,44 @@ var UAKCore = (function () {
     return d === 0 ? 2 : d === 1 ? 1 : -1;
   }
 
-  /** Points of a Title against the Card, best " / " variant of its name. */
-  function scoreTitle(title, card) {
-    var names = cardNames(card).map(norm);
-    var variants = String(title.title || '').split(' / ');
+  /** Best nameScore among name variants against the normalized Card names. */
+  function bestName(variants, names) {
     var best = 0;
     for (var i = 0; i < variants.length; i++) best = Math.max(best, nameScore(norm(variants[i]), names));
-    return best + yearScore(title.year, cardYear(card));
+    return best;
+  }
+
+  function titleVariants(title) {
+    return String(title.title || '').split(' / ');
+  }
+
+  /** Points of a Title against the Card, best " / " variant of its name. */
+  function scoreTitle(title, card) {
+    return bestName(titleVariants(title), cardNames(card).map(norm)) + yearScore(title.year, cardYear(card));
   }
 
   var MENU_MAX = 20;
 
-  /** Film ranking → { titles: top 20 by score, auto: Title when ≥ 5 points and ahead of the second, else null }. */
+  /** Auto-select rule (§4.3): the top of [{ t, s }] sorted by s desc when ≥ 5 points and strictly ahead of the second. */
+  function autoPick(ranked) {
+    var top = ranked[0];
+    return top && top.s >= 5 && (!ranked[1] || ranked[1].s < top.s) ? top.t : null;
+  }
+
+  /** Film ranking → { titles: top 20 by score, auto: autoPick or null }. */
   function matchFilms(items, card) {
     var scored = items.map(function (t, i) { return { t: t, s: scoreTitle(t, card), i: i }; });
     scored.sort(function (a, b) { return b.s - a.s || a.i - b.i; });
-    var top = scored[0];
-    var auto = top && top.s >= 5 && (!scored[1] || scored[1].s < top.s) ? top.t : null;
-    return { titles: scored.slice(0, MENU_MAX).map(function (x) { return x.t; }), auto: auto };
+    return { titles: scored.slice(0, MENU_MAX).map(function (x) { return x.t; }), auto: autoPick(scored) };
   }
 
   function sameName(title, names) {
-    var variants = String(title.title || '').split(' / ');
-    for (var i = 0; i < variants.length; i++) {
-      if (nameScore(norm(variants[i]), names) === 3) return true;
-    }
-    return false;
+    return bestName(titleVariants(title), names) === 3;
   }
 
   /**
-   * Serial Titles → { titles: Seasons by number labelled "Сезон N (рік)", auto: the only Season or null, level: 'Сезон' };
-   * no Season left → all results ranked as for a film, level 'Тайтл'.
+   * Serial Titles → { titles: Seasons by number labelled "Сезон N (рік)", auto: the only Season or null, level: Сезон };
+   * no Season left → all results ranked as for a film, level Тайтл.
    */
   function groupSeasons(items, card) {
     var names = cardNames(card).map(norm);
@@ -236,21 +256,18 @@ var UAKCore = (function () {
     var seasons = [];
     for (var i = 0; i < items.length; i++) {
       if (!sameName(items[i], names) || (items[i].year && items[i].year < minYear)) continue;
-      var t = {};
-      for (var k in items[i]) {
-        if (items[i].hasOwnProperty(k)) t[k] = items[i][k];
-      }
+      var t = copyOwn({}, items[i]);
       t.season = t.season || 1;
-      t.label = 'Сезон ' + t.season + (t.year ? ' (' + t.year + ')' : '');
+      t.label = LEVEL.season + ' ' + t.season + (t.year ? ' (' + t.year + ')' : '');
       seasons.push({ t: t, i: i });
     }
     if (!seasons.length) {
       var m = matchFilms(items, card);
-      return { titles: m.titles, auto: null, level: 'Тайтл' };
+      return { titles: m.titles, auto: null, level: LEVEL.title };
     }
     seasons.sort(function (a, b) { return a.t.season - b.t.season || a.i - b.i; });
     var titles = seasons.map(function (x) { return x.t; });
-    return { titles: titles, auto: titles.length === 1 ? titles[0] : null, level: 'Сезон' };
+    return { titles: titles, auto: titles.length === 1 ? titles[0] : null, level: LEVEL.season };
   }
 
   function titleLabel(t) {
@@ -276,8 +293,14 @@ var UAKCore = (function () {
     return /субтитри|оригінал/i.test(name);
   }
 
+  // Allowed Player hosts (§6): a link elsewhere is skipped.
+  var PLAYER_HOSTS = {
+    ashdi: /^https?:\/\/(www\.)?ashdi\.vip\//,
+    fenix: /^https?:\/\/fenixplay\.xyz\//
+  };
+
   function playerOf(url) {
-    return /^https?:\/\/(www\.)?ashdi\.vip\//.test(url) ? 'ashdi' : '';
+    return PLAYER_HOSTS.ashdi.test(url) ? 'ashdi' : '';
   }
 
   function voice(name, episodes) {
@@ -332,12 +355,7 @@ var UAKCore = (function () {
 
   /** playlists.php body → [Voice] with Episode.file instead of resolve; null when there is no playlist. */
   function parsePlaylist(body) {
-    var data;
-    try {
-      data = JSON.parse(body);
-    } catch (e) {
-      return null;
-    }
+    var data = parseJson(body);
     if (!data || data.success !== true || !data.response) return null;
     var root = doc(data.response);
     var lists = toArray(root.querySelectorAll('.playlists-lists li[data-id]'));
@@ -355,12 +373,7 @@ var UAKCore = (function () {
 
   /** playlists.php body → data-file URLs of players other than ashdi, which the parsers skip. */
   function otherPlayers(body) {
-    var data;
-    try {
-      data = JSON.parse(body);
-    } catch (e) {
-      return [];
-    }
+    var data = parseJson(body);
     return data && data.response ? otherFiles(doc(data.response)) : [];
   }
 
@@ -422,13 +435,7 @@ var UAKCore = (function () {
 
   /** Storage value (object, JSON string or junk) → choices object. */
   function readChoices(raw) {
-    if (typeof raw === 'string') {
-      try {
-        raw = JSON.parse(raw);
-      } catch (e) {
-        return {};
-      }
-    }
+    if (typeof raw === 'string') raw = parseJson(raw);
     return raw && typeof raw === 'object' && !(raw instanceof Array) ? raw : {};
   }
 
@@ -437,7 +444,7 @@ var UAKCore = (function () {
     var out = {};
     var keys = [];
     for (var k in choices) {
-      if (Object.prototype.hasOwnProperty.call(choices, k) && k !== key) {
+      if (own(choices, k) && k !== key) {
         out[k] = choices[k];
         keys.push(k);
       }
@@ -530,11 +537,7 @@ var UAKCore = (function () {
   // Spacing around '=' differs between the two globals.
   function fenixGlobal(html, name) {
     var m = new RegExp('window\\.FENIX_' + name + '\\s*=\\s*(\\{.*?\\});').exec(html);
-    try {
-      return m ? JSON.parse(m[1]) : {};
-    } catch (e) {
-      return {};
-    }
+    return (m && parseJson(m[1])) || {};
   }
 
   /** fenix vod page → { api: episode API URL, playback, media: tokens }, or null when anything is missing. */
@@ -550,7 +553,7 @@ var UAKCore = (function () {
 
   /** Episode API body + media token → playable master URL, or null. */
   function fenixStreamUrl(body, media) {
-    var url = ((JSON.parse(body) || {}).episode || {}).hls_master_url;
+    var url = ((parseJson(body) || {}).episode || {}).hls_master_url;
     return url ? url + (url.indexOf('?') < 0 ? '?' : '&') + 'token=' + media : null;
   }
 
@@ -661,15 +664,8 @@ var UAKCore = (function () {
     };
   }
 
-  function anihubNameScore(a, names) {
-    var best = 0;
-    var variants = [a.title_original, a.title_english, a.title_ukrainian];
-    for (var i = 0; i < variants.length; i++) best = Math.max(best, nameScore(norm(variants[i]), names));
-    return best;
-  }
-
   /**
-   * /anime body → { titles by year and id, auto, level: 'Тайтл' }; a film Card sees only movie entries when there are any.
+   * /anime body → { titles by year and id, auto, level: Тайтл }; a film Card sees only movie entries when there are any.
    * byName: fuzzy search results, so only entries matching the Card names stay and movies are ranked (§4.3).
    */
   function anihubTitles(body, card, byName) {
@@ -681,7 +677,7 @@ var UAKCore = (function () {
     var items = JSON.parse(body).items || [];
     for (var i = 0; i < items.length; i++) {
       var a = items[i];
-      var s = byName ? anihubNameScore(a, names) : 0;
+      var s = byName ? bestName([a.title_original, a.title_english, a.title_ukrainian], names) : 0;
       if (byName && (!s || (a.year && a.year < minYear))) continue;
       all.push({ t: anihubTitle(a, kind), s: s + yearScore(a.year, cardY) });
     }
@@ -689,11 +685,8 @@ var UAKCore = (function () {
     var movies = kind === 'movie' ? all.filter(function (x) { return x.t.type === 'movie'; }) : [];
     var list = movies.length ? movies : all;
     var auto = list.length === 1 ? list[0].t : null;
-    if (!auto && byName && movies.length) {
-      var ranked = movies.slice().sort(function (x, y) { return y.s - x.s; });
-      if (ranked[0].s >= 5 && ranked[1].s < ranked[0].s) auto = ranked[0].t;
-    }
-    return { titles: list.map(function (x) { return x.t; }), auto: auto, level: 'Тайтл' };
+    if (!auto && byName && movies.length) auto = autoPick(movies.slice().sort(function (x, y) { return y.s - x.s; }));
+    return { titles: list.map(function (x) { return x.t; }), auto: auto, level: LEVEL.title };
   }
 
   // Players read from episode-sources, in menu order; moonanime never (ADR 0003).
@@ -702,7 +695,7 @@ var UAKCore = (function () {
     fenix: { link: 'vod_url', original: function (g) { return g.track_kind !== 'dub' || g.language !== 'uk'; } }
   };
 
-  function anihubVoice(g, player) {
+  function anihubVoice(g, player, skipped) {
     var p = ANIHUB_PLAYERS[player];
     var original = p.original(g);
     var episodes = [];
@@ -711,6 +704,10 @@ var UAKCore = (function () {
       var e = list[i];
       var file = abs(e[p.link]);
       if (!file) continue;
+      if (!PLAYER_HOSTS[player].test(file)) {
+        skipped.push(file);
+        continue;
+      }
       var shown = e.display_episode_number || e.episode_number || i + 1;
       // n stays season-wide (parts continue it: 13, 14…), so progress of two parts never collides.
       episodes.push({ n: e.episode_number || shown, title: e.title || 'Серія ' + shown, file: file });
@@ -724,20 +721,21 @@ var UAKCore = (function () {
     };
   }
 
-  /** episode-sources body → { voices: [Voice] with Episode.file, season: season_number }. */
+  /** episode-sources body → { voices: [Voice] with Episode.file, season: season_number, skipped: off-host links }. */
   function parseAnihubSources(body) {
     var data = JSON.parse(body) || {};
     var voices = [];
+    var skipped = [];
     var season = (data.statistics && data.statistics.season_number) || null;
     for (var player in ANIHUB_PLAYERS) {
       var groups = data[player] || [];
       for (var i = 0; i < groups.length; i++) {
-        var v = anihubVoice(groups[i], player);
+        var v = anihubVoice(groups[i], player, skipped);
         if (v.episodes.length) voices.push(v);
         season = season || groups[i].season_number;
       }
     }
-    return { voices: voices, season: season || 1 };
+    return { voices: voices, season: season || 1, skipped: skipped };
   }
 
   // --- host and messages ---
@@ -748,6 +746,12 @@ var UAKCore = (function () {
     if (!v || v === 'undefined') return DEFAULT_HOST;
     if (!/^https?:\/\//.test(v)) v = 'https://' + v;
     return v.replace(/\/+$/, '');
+  }
+
+  /** "https://Host:port/path" → "host:port"; '' when not an http(s) URL. */
+  function urlHost(url) {
+    var m = /^https?:\/\/([^\/?#]+)/i.exec(String(url || ''));
+    return m ? m[1].toLowerCase() : '';
   }
 
   function rewriteHost(url, host) {
@@ -777,6 +781,7 @@ var UAKCore = (function () {
     DEFAULT_HOST: DEFAULT_HOST,
     REQUEST_TIMEOUT: REQUEST_TIMEOUT,
     KEYS: KEYS,
+    LEVEL: LEVEL,
     ERR_TOO_LARGE: ERR_TOO_LARGE,
     buildRequest: buildRequest,
     classifyError: classifyError,
@@ -820,6 +825,7 @@ var UAKCore = (function () {
     ANIHUB_PLAYERS: ANIHUB_PLAYERS,
     parseAnihubSources: parseAnihubSources,
     hostOf: hostOf,
+    urlHost: urlHost,
     rewriteHost: rewriteHost,
     errorText: errorText
   };

@@ -37,7 +37,6 @@ function upstreamHeaders(reqHeaders) {
 }
 
 // Global fetch, not node:https: Cloudflare challenges node:https on uakino search where fetch and curl pass.
-// fetch follows redirects (POST -> GET on 301/302/303) and decodes gzip itself.
 function forward(target, method, headers, body) {
   return fetch(target, {
     method,
