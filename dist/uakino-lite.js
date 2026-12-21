@@ -481,6 +481,20 @@ var UAKCore = (function () {
     return voice.episodes[0];
   }
 
+  // --- Autonext after the external Програвач (§4.8) ---
+
+  /**
+   * What the Series screen does when the external Програвач returns ep with percent: { next } counts down to it,
+   * { tab } focuses the next Title's tab after the last Episode, null does nothing.
+   * o = { percent, active, enabled (playlist_next), voice, ep, tab, tabs (count) }.
+   */
+  function autoNext(o) {
+    if (!o.active || !watched(o.percent)) return null;
+    var next = nextEpisode(o.voice, o.ep);
+    if (next) return o.enabled ? { next: next } : null;
+    return o.tab + 1 < o.tabs ? { tab: o.tab + 1 } : null;
+  }
+
   // --- saved Card choice: uak_choices = { '<movie|tv>_<id>': { source, studio, player, title, t } } ---
 
   var CHOICES_MAX = 200;
@@ -876,6 +890,7 @@ var UAKCore = (function () {
     voiceName: voiceName,
     cardMeta: cardMeta,
     watched: watched,
+    autoNext: autoNext,
     choiceKey: choiceKey,
     readChoices: readChoices,
     saveChoice: saveChoice,
@@ -1382,12 +1397,14 @@ if (typeof module !== 'undefined' && module.exports) module.exports = UAKCore;
       return Lampa.Platform.is('android') && Lampa.Storage.field('player') === 'android';
     }
 
+    /** ctx.played(voice, ep, hash), if set, hears of an Episode sent to the external Програвач. */
     function playEpisode(ctx, voice, ep) {
       runTask(ctx.menu, function (ok, err) { ep.resolve(ok, err); }, function (r) {
         var data = playItem(ctx, ep);
+        var external = externalPlayer();
         setStream(data, r);
         // The external Програвач drops lazy items, so it gets none rather than a stale list.
-        var list = voice.episodes.length > 1 && !externalPlayer() ? voice.episodes.map(function (e) {
+        var list = voice.episodes.length > 1 && !external ? voice.episodes.map(function (e) {
           var item = playItem(ctx, e);
           if (e === ep) setStream(item, r);
           else item.url = lazyUrl(item, e);
@@ -1396,6 +1413,7 @@ if (typeof module !== 'undefined' && module.exports) module.exports = UAKCore;
         if (list) data.playlist = list;
         logStep('play', r.url);
         saveChoice(ctx, voice);
+        if (external && ctx.played) ctx.played(voice, ep, data.timeline.hash);
         Lampa.Player.play(data);
         if (list) Lampa.Player.playlist(list);
       });
@@ -1475,6 +1493,9 @@ if (typeof module !== 'undefined' && module.exports) module.exports = UAKCore;
     var SCREEN = 'uak_series';
     // Episode cards a row, as SCREEN_CSS lays them out.
     var GRID_COLS = 4;
+    // Controller of the Autonext countdown and its length (§4.8).
+    var AUTONEXT = 'uak_autonext';
+    var AUTONEXT_SECONDS = 5;
     var EYE = '<svg class="uak-ep__eye" viewBox="0 0 24 24" fill="currentColor"><path d="M12 5C6 5 2 12 2 12s4 7 10 7 10-7 ' +
       '10-7-4-7-10-7zm0 11a4 4 0 110-8 4 4 0 010 8z"/></svg>';
     // Lampa stores the activity object as JSON, so the live data stays here, keyed by uak_screen.
@@ -1509,6 +1530,10 @@ if (typeof module !== 'undefined' && module.exports) module.exports = UAKCore;
       var cur = -1;
       var ctx = null;
       var shown = null;
+      // The Episode last sent from here to the external Програвач, until its Timeline update comes back.
+      var pending = null;
+      var timer = null;
+      var notice = null;
 
       function button(name) {
         var el = $('<div class="uak-series__btn uak-series__btn--' + name + ' selector"></div>');
@@ -1581,7 +1606,74 @@ if (typeof module !== 'undefined' && module.exports) module.exports = UAKCore;
       // The bar redraws itself; the eye is ours.
       function onTimeline(e) {
         var d = (e && e.data) || {};
-        grid.find('.uak-ep[data-uak-hash="' + d.hash + '"]').toggleClass('uak-ep--watched', core.watched(d.road && d.road.percent));
+        var percent = d.road && d.road.percent;
+        grid.find('.uak-ep[data-uak-hash="' + d.hash + '"]').toggleClass('uak-ep--watched', core.watched(percent));
+        if (!pending || d.hash !== pending.hash) return;
+        var p = pending;
+        pending = null;
+        var step = core.autoNext({
+          percent: percent,
+          // Another activity on top, or another Title or Voice on the grid, is not where the Episode was started.
+          active: Lampa.Activity.active() === object && cur === p.tab && shown === p.voice,
+          enabled: flag('playlist_next'),
+          voice: p.voice,
+          ep: p.ep,
+          tab: p.tab,
+          tabs: data.tabs.length
+        });
+        if (step && step.next) countdown(p.voice, step.next);
+        else if (step) focusOn(tabsRow.children()[step.tab]);
+      }
+
+      function cardOf(voice, ep) {
+        return grid.children()[voice.episodes.indexOf(ep)];
+      }
+
+      function stopCountdown() {
+        env.clearTimeout(timer);
+        timer = null;
+        if (notice) notice.remove();
+        notice = null;
+      }
+
+      // Back and the arrows cancel with the focus on the next card; OK or the end of the count plays it.
+      function countdown(voice, ep) {
+        var left = AUTONEXT_SECONDS;
+        var card = cardOf(voice, ep);
+        notice = $('<div class="uak-autonext"><div class="uak-autonext__text"></div><div class="uak-autonext__name"></div>' +
+          '<div class="uak-autonext__hint">ОК — зараз, «Назад» — скасувати</div></div>');
+        notice.find('.uak-autonext__name').text(ep.title);
+        html.append(notice);
+        function cancel() {
+          stopCountdown();
+          Lampa.Controller.toggle('content');
+        }
+        // Loading.start saves the controller to return to, so 'content' goes first.
+        function go() {
+          cancel();
+          playEpisode(ctx, voice, ep);
+        }
+        function tick() {
+          if (Lampa.Activity.active() !== object) return stopCountdown();
+          if (!left) return go();
+          notice.find('.uak-autonext__text').text('Наступна Серія через ' + left + ' с');
+          left--;
+          timer = env.setTimeout(tick, 1000);
+        }
+        Lampa.Controller.add(AUTONEXT, {
+          toggle: function () {
+            Lampa.Controller.collectionSet(html);
+            focusOn(card);
+          },
+          enter: go,
+          back: cancel,
+          left: cancel,
+          right: cancel,
+          up: cancel,
+          down: cancel
+        });
+        Lampa.Controller.toggle(AUTONEXT);
+        tick();
       }
 
       // Arrows past the screen edge go where Lampa sends them from any content.
@@ -1638,6 +1730,7 @@ if (typeof module !== 'undefined' && module.exports) module.exports = UAKCore;
         // Restored after a restart, the screen has no data and stays empty.
         if (!data) return;
         ctx = { card: data.card, source: data.source, title: data.title, voices: data.voices, menu: { reshow: function () {} } };
+        ctx.played = function (voice, ep, hash) { pending = { hash: hash, voice: voice, ep: ep, tab: cur }; };
         var ids = data.ids;
         // Shown on the same rule as «→ Шукати на <інше>»: only when the Card has another Source.
         if (ids[1]) {
@@ -1686,6 +1779,7 @@ if (typeof module !== 'undefined' && module.exports) module.exports = UAKCore;
       this.render = function (js) { return js ? html[0] : html; };
       this.destroy = function () {
         Lampa.Timeline.listener.remove('update', onTimeline);
+        stopCountdown();
         html.remove();
       };
     }
@@ -1783,7 +1877,9 @@ if (typeof module !== 'undefined' && module.exports) module.exports = UAKCore;
       '.uak-ep__eye{position:absolute;top:.6em;right:.6em;width:1.6em;height:1.6em;display:none}' +
       '.uak-ep--watched .uak-ep__eye{display:block}' +
       '.uak-ep__body{position:absolute;left:0;right:0;bottom:0;padding:.6em .8em}' +
-      '.uak-ep__name{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.uak-ep__meta{opacity:.7;font-size:.85em}';
+      '.uak-ep__name{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.uak-ep__meta{opacity:.7;font-size:.85em}' +
+      '.uak-autonext{position:fixed;right:2em;bottom:2em;z-index:50;padding:1em 1.5em;border-radius:.6em;background:rgba(0,0,0,.85)}' +
+      '.uak-autonext__text{font-size:1.4em;font-weight:600}.uak-autonext__name{margin:.3em 0}.uak-autonext__hint{opacity:.6;font-size:.85em}';
 
     function addStyle() {
       var $ = env.$ || env.jQuery;

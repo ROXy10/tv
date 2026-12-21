@@ -40,7 +40,12 @@ function makeEnv(opts) {
   var dom = new JSDOM('<!doctype html><html><body></body></html>');
   var $ = jqueryFactory(dom.window);
   var store = Object.assign({}, opts.store);
-  var defaults = {};
+  // Core params.js defaults; the plugin's own come from addParam.
+  var defaults = { player: 'inner', playlist_next: true };
+  // Controlled clock: env.setTimeout fires only from tick().
+  var timers = [];
+  var now = 0;
+  var timerSeq = 0;
   var calls = { noty: [], components: [], params: [], net: [], log: [], loading: [], toggle: [], select: [], play: [], playlist: [], focus: [] };
   var responses = [];
   var held = null;
@@ -239,6 +244,13 @@ function makeEnv(opts) {
     $: $,
     Navigator: Navigator,
     appready: opts.appready !== false,
+    setTimeout: function (fn, ms) {
+      timers.push({ id: ++timerSeq, at: now + (ms || 0), fn: fn });
+      return timerSeq;
+    },
+    clearTimeout: function (id) {
+      timers = timers.filter(function (t) { return t.id !== id; });
+    },
     console: { log: function () { calls.log.push(Array.prototype.slice.call(arguments)); } }
   };
   if (opts.androidJS !== false && (opts.platform || 'android') === 'android') env.AndroidJS = {};
@@ -320,6 +332,24 @@ function makeEnv(opts) {
     },
     // Return to the Card screen (after Select, loader or Програвач): the full_start toggle again.
     backToCard: function (screen) { toggleCard(screen); },
+    // Advances the clock by ms, firing due timers in time order, including ones they set.
+    tick: function (ms) {
+      var end = now + ms;
+      for (;;) {
+        var due = timers.filter(function (t) { return t.at <= end; }).sort(function (a, b) { return a.at - b.at || a.id - b.id; })[0];
+        if (!due) break;
+        timers.splice(timers.indexOf(due), 1);
+        now = due.at;
+        due.fn();
+      }
+      now = end;
+    },
+    timers: function () { return timers.length; },
+    // As core android.js timeCall after the external Програвач closes: the handler of the last play's timeline.
+    returnFromPlayer: function (percent) {
+      var data = calls.play[calls.play.length - 1];
+      data.timeline.handler(percent, percent * 30, 3000);
+    },
     focused: function () { return focused; }
   };
 }

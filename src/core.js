@@ -481,6 +481,20 @@ var UAKCore = (function () {
     return voice.episodes[0];
   }
 
+  // --- Autonext after the external Програвач (§4.8) ---
+
+  /**
+   * What the Series screen does when the external Програвач returns ep with percent: { next } counts down to it,
+   * { tab } focuses the next Title's tab after the last Episode, null does nothing.
+   * o = { percent, active, enabled (playlist_next), voice, ep, tab, tabs (count) }.
+   */
+  function autoNext(o) {
+    if (!o.active || !watched(o.percent)) return null;
+    var next = nextEpisode(o.voice, o.ep);
+    if (next) return o.enabled ? { next: next } : null;
+    return o.tab + 1 < o.tabs ? { tab: o.tab + 1 } : null;
+  }
+
   // --- saved Card choice: uak_choices = { '<movie|tv>_<id>': { source, studio, player, title, t } } ---
 
   var CHOICES_MAX = 200;
@@ -876,6 +890,7 @@ var UAKCore = (function () {
     voiceName: voiceName,
     cardMeta: cardMeta,
     watched: watched,
+    autoNext: autoNext,
     choiceKey: choiceKey,
     readChoices: readChoices,
     saveChoice: saveChoice,
