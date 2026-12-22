@@ -32,6 +32,8 @@ test('settings component RKino has uak_host, uak_anihub, uak_debug', function ()
 
   assert.deepEqual([param(h, 'uak_anihub').param.type, param(h, 'uak_anihub').param.default], ['trigger', true]);
   assert.deepEqual([param(h, 'uak_debug').param.type, param(h, 'uak_debug').param.default], ['trigger', false]);
+  assert.deepEqual([param(h, 'uak_best_quality').param.type, param(h, 'uak_best_quality').param.default], ['trigger', false]);
+  assert.equal(param(h, 'uak_best_quality').field.name, 'Найвища якість ashdi');
 });
 
 test('settings show «Версія: dev» as a row without action when src is not built', function () {
@@ -399,5 +401,5 @@ test('loading the plugin twice registers settings once', function () {
   var h = boot();
   create(h.env).start();
   assert.equal(h.calls.components.length, 1);
-  assert.equal(h.calls.params.length, 4);
+  assert.equal(h.calls.params.length, 5);
 });

@@ -133,7 +133,9 @@ test('A1 fenix: the same Studio saved in another Player shows that Studio («С�
 });
 
 test('A6: fenix plays via the vod page tokens and the episode API; neighbours resolve lazily', function () {
-  var h = boot(choice('amanogawa', 'fenix'));
+  var opts = choice('amanogawa', 'fenix');
+  opts.store.uak_best_quality = true;
+  var h = boot(opts);
   toFenixEpisodes(h);
   assert.equal(cards(h).first().find('.uak-ep__name').text(), 'Кінець пригоди');
   h.respond({ ok: fixture('fenix-player.html') });
@@ -147,6 +149,7 @@ test('A6: fenix plays via the vod page tokens and the episode API; neighbours re
   // The playback token is bound to the User-Agent: both requests go out with the same one.
   assert.equal(page.params.headers['User-Agent'], api.params.headers['User-Agent']);
   assert.equal(h.calls.net.length, 4, 'no preloading of other Episodes');
+  assert.deepEqual(h.calls.master, [], 'even under uak_best_quality: fenix audio is a separate rendition, its master plays whole');
   var play = h.calls.play[0];
   assert.equal(play.url.indexOf(FENIX_STREAM), 0);
   assert.match(play.url, /\.1jm4LI3o7ITEjMbxjxNh71l9tjBVjfCYM449fRkaAKc$/);
