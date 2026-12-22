@@ -52,6 +52,8 @@
 | `ashdi-serial.html` | 151834 | `playlists-serial.json`, DniproFilm, Серія 1 |
 | `ashdi-film.html` | 124579 | `playlists-film.json`, «багатоголосий закадровий» |
 
+`ashdi-master.m3u8` (22.12.2026, Node `fetch`, `User-Agent: Mozilla/5.0`) — HLS-master з `file` сторінки `https://ashdi.vip/vod/104245` («Фрірен», FanVoxUA, Серія 1): три варіанти 1920x1080 / 1280x720 / 854x480 з абсолютними URI, звук у самих варіантах.
+
 ## AniHub
 
 | Файл | Запит |
@@ -77,6 +79,8 @@
 |---|---|
 | `fenix-player.html` | `GET <vod_url>` Серії 1 Студії Amanogawa з `anihub-episode-sources.json`, `Referer: https://anihub.in.ua/` |
 | `fenix-episode.json` | `GET https://fenixplay.xyz/api/playback/friren-shcho-provodzhaye-v-ostannyu-put/episodes/tv/1`, `X-Fenix-Playback: <playback.token з fenix-player.html>`, той самий `User-Agent` |
+
+`fenix-master.m3u8` (22.12.2026, Node `fetch`) — HLS-master Серії 1 Amanogawa (`hls_master_url` + `&token=`): звук окремою доріжкою `#EXT-X-MEDIA:TYPE=AUDIO`, варіанти 1080p HEVC і 480p AVC з відносними URI. Медіа-токени в ньому діють 24 год.
 
 Токени в `fenix-player.html` (`playback.token`, `FENIX_MEDIA_ACCESS.token`, `FENIX_EMBED_SITE`) прострочені з 22.12.2026; для тестів важлива лише їхня форма.
 

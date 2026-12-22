@@ -147,6 +147,7 @@ test('A6: fenix plays via the vod page tokens and the episode API; neighbours re
   // The playback token is bound to the User-Agent: both requests go out with the same one.
   assert.equal(page.params.headers['User-Agent'], api.params.headers['User-Agent']);
   assert.equal(h.calls.net.length, 4, 'no preloading of other Episodes');
+  assert.deepEqual(h.calls.master, [], 'fenix audio is a separate rendition: its master plays whole');
   var play = h.calls.play[0];
   assert.equal(play.url.indexOf(FENIX_STREAM), 0);
   assert.match(play.url, /\.1jm4LI3o7ITEjMbxjxNh71l9tjBVjfCYM449fRkaAKc$/);

@@ -723,6 +723,41 @@ var UAKCore = (function () {
     return best ? { url: map[best], quality: map } : { url: file };
   }
 
+  // A playlist URI against the master URL: absolute, host-rooted or relative to its folder.
+  function absUrl(uri, base) {
+    if (/^[a-z][a-z0-9+.-]*:/i.test(uri)) return uri;
+    if (uri.indexOf('//') === 0) return base.split(':')[0] + ':' + uri;
+    if (uri.charAt(0) === '/') return (/^[a-z]+:\/\/[^\/?#]+/i.exec(base) || [''])[0] + uri;
+    return base.replace(/[?#].*$/, '').replace(/[^\/]*$/, '') + uri;
+  }
+
+  /**
+   * HLS master → { url, quality } of its tallest variant, the map highest first; null when not a master.
+   * Null too with separate audio renditions: a lone video variant would play mute (fenix).
+   */
+  function bestVariant(body, base) {
+    if (typeof body !== 'string' || body.indexOf('#EXT-X-STREAM-INF') < 0) return null;
+    if (/#EXT-X-MEDIA:[^\n]*TYPE=AUDIO[^\n]*URI=/.test(body)) return null;
+    var lines = body.split(/\r?\n/);
+    var variants = [];
+    for (var i = 0; i < lines.length; i++) {
+      var m = /^#EXT-X-STREAM-INF:(.*)$/.exec(lines[i]);
+      var uri = m && lines[i + 1] && lines[i + 1].trim();
+      if (!uri || uri.charAt(0) === '#') continue;
+      var res = /RESOLUTION=\d+x(\d+)/.exec(m[1]);
+      var bw = /BANDWIDTH=(\d+)/.exec(m[1]);
+      variants.push({ height: res ? +res[1] : 0, bw: bw ? +bw[1] : 0, url: absUrl(uri, base) });
+    }
+    if (!variants.length) return null;
+    variants.sort(function (a, b) { return b.height - a.height || b.bw - a.bw; });
+    var map = {};
+    variants.forEach(function (v) {
+      var label = v.height ? v.height + 'p' : Math.round(v.bw / 1000) + 'k';
+      if (!(label in map)) map[label] = v.url;
+    });
+    return { url: variants[0].url, quality: map };
+  }
+
   /** ashdi page → { url, quality? }, { encoded: true } for "#2…", or null when there is no file (geo stub). */
   function extractAshdiFile(html) {
     var m = /(?:^|[^\w$])file\s*:\s*['"]([^'"]+)['"]/.exec(html);
@@ -1053,6 +1088,7 @@ var UAKCore = (function () {
     progressHash: progressHash,
     progressOf: progressOf,
     quality: quality,
+    bestVariant: bestVariant,
     extractAshdiFile: extractAshdiFile,
     parseFenixPage: parseFenixPage,
     fenixStreamUrl: fenixStreamUrl,
@@ -1078,7 +1114,7 @@ var UAKCore = (function () {
 })();
 
 if (typeof module !== 'undefined' && module.exports) module.exports = UAKCore;
-UAKCore.VERSION = '98ea6d5f';
+UAKCore.VERSION = '5227f07f';
 /* RKino: Lampa glue (network, UI, settings, init). ES5 only. */
 (function (root, core) {
   'use strict';
@@ -1327,13 +1363,25 @@ UAKCore.VERSION = '98ea6d5f';
       return core.hostOf(Lampa.Storage.field(KEYS.host));
     }
 
+    var MASTER_TIMEOUT = 5000;
+
+    // The tallest variant of an HLS master (SPEC §4.8); any failure plays the master as is.
+    function bestQuality(url, ok) {
+      srcRequest(url, { quiet: true, timeout: MASTER_TIMEOUT }, function (body) {
+        var best = core.bestVariant(body, url);
+        log('quality', best ? Object.keys(best.quality)[0] : 'master as is');
+        ok(best || { url: url });
+      }, function () { ok({ url: url }); });
+    }
+
     var players = {
       ashdi: function (url, referer, ok, err) {
         srcRequest(url, { referer: referer }, function (html) {
           var r = core.extractAshdiFile(html);
           if (!r) return err({ code: 'nofile' });
           if (r.encoded) return err({ code: 'encoded' });
-          ok(r);
+          if (r.quality) return ok(r);
+          bestQuality(r.url, ok);
         }, siteErr('ashdi', err));
       },
       // The playback token is bound to the User-Agent, so both requests rely on the same client default.

@@ -246,13 +246,25 @@
       return core.hostOf(Lampa.Storage.field(KEYS.host));
     }
 
+    var MASTER_TIMEOUT = 5000;
+
+    // The tallest variant of an HLS master (SPEC §4.8); any failure plays the master as is.
+    function bestQuality(url, ok) {
+      srcRequest(url, { quiet: true, timeout: MASTER_TIMEOUT }, function (body) {
+        var best = core.bestVariant(body, url);
+        log('quality', best ? Object.keys(best.quality)[0] : 'master as is');
+        ok(best || { url: url });
+      }, function () { ok({ url: url }); });
+    }
+
     var players = {
       ashdi: function (url, referer, ok, err) {
         srcRequest(url, { referer: referer }, function (html) {
           var r = core.extractAshdiFile(html);
           if (!r) return err({ code: 'nofile' });
           if (r.encoded) return err({ code: 'encoded' });
-          ok(r);
+          if (r.quality) return ok(r);
+          bestQuality(r.url, ok);
         }, siteErr('ashdi', err));
       },
       // The playback token is bound to the User-Agent, so both requests rely on the same client default.
