@@ -20,6 +20,8 @@ test('settings component RKino has uak_host, uak_anihub, uak_debug', function ()
   assert.equal(h.calls.components.length, 1);
   assert.equal(h.calls.components[0].component, 'uak');
   assert.equal(h.calls.components[0].name, 'RKino');
+  assert.equal(h.calls.components[0].before, 'interface');
+  assert.match(h.calls.components[0].icon, /#0057B7[\s\S]*#FFD700/);
 
   var host = param(h, 'uak_host');
   assert.equal(host.component, 'uak');

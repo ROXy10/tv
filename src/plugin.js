@@ -104,7 +104,8 @@
 
     function addSettings() {
       var api = Lampa.SettingsApi;
-      api.addComponent({ component: 'uak', name: 'RKino', icon: ICON });
+      // Right after «Синхронізація» (account); before, not after: without account_use core drops that folder and `after` would hide ours.
+      api.addComponent({ component: 'uak', name: 'RKino', icon: FLAG_ICON, before: 'interface' });
       api.addParam({
         component: 'uak',
         // input needs values: '' or the settings screen throws on render.

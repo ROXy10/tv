@@ -626,7 +626,7 @@ Lampa.Player.playlist(items);                                    // лише в�
 
 ### 4.10. Налаштування
 
-`Lampa.SettingsApi.addComponent({ component: 'uak', name: 'RKino' })` + `addParam`:
+`Lampa.SettingsApi.addComponent({ component: 'uak', name: 'RKino', icon: <прапор>, before: 'interface' })` + `addParam`. Розділ стоїть одразу після «Синхронізації» (`account`), з іконкою-прапором, як у кнопки на Екрані Картки. Саме `before: 'interface'`, а не `after: 'account'`: без `account_use` ядро видаляє розділ `account`, і тоді `after` взагалі сховав би RKino (`settings/main.js`: вставка поруч із знайденим елементом). Збірка Lampa без `before` / `after` додає розділ у кінець, як раніше. Параметри:
 
 | Ключ Storage | Тип | За замовчуванням | Опис |
 |---|---|---|---|
@@ -1021,6 +1021,8 @@ SPEC.md  GLOSSARY.md  docs/adr/
 | Цикл «оновити → те саме меню» (CDN до 10 хв віддає старий `rkino.js`) | перед reload — `uak_update` `{ version, t }` у `Storage`; ту саму Версію Релізу < 15 хв після reload не пропонуємо |
 | Тести (рішення користувача) | три наявні шви: потоки через fake-lampa (src скрипта, шпигун `location.reload`, керований час), `build.test` (dist і файл Версії = хеш вмісту, збірка детермінована), `dev-proxy.test` (файл Версії = Версія роздаваного `/rkino.js`); окремих тестів чистих функцій у `core.js` немає |
 | Перехід на TV | один раз: видалити розширення jsDelivr@коміт і додати URL Pages; `uak_*` зберігаються |
+| Розділ RKino в налаштуваннях (рішення користувача) | одразу після «Синхронізації», іконка — прапор (`FLAG_ICON` кнопки) замість ▶; `before: 'interface'` (§4.10) |
+| Редирект `roxy10.github.io/tv/…` → `djeffik.pp.ua/tv/…` (22.12.2026) | сайт `/tv` успадковує власний домен користувацького сайту: у `ROXy10/roxy10.github.io` лежав `CNAME` з `djeffik.pp.ua`. Його видалено (`8a729c0`, 22.12.2026 11:46 UTC), і з 12:31 UTC адреса віддає `200` без редиректу. Браузер може тримати старий `301` у кеші — перевіряти в інкогніто. Якщо `CNAME` повернеться, адреса Релізу зміниться на `https://djeffik.pp.ua/tv/dist/rkino.js` |
 | Файл Версії і вбудована Версія (задача 01) | `dist/rkino.version.txt` поруч із `rkino.js`: `.txt` Pages віддає як `text/plain`, тож і `$.ajax` (`silent()`), і `native()` отримують рядок, а не розпарсений JSON. У `dist` Версія — рядок `UAKCore.VERSION = '…';` між `core.js` і `plugin.js`: без нового глобала, а в незібраному `src` `core.VERSION` просто немає («dev», перевірки немає) |
 | Рядок Версії в налаштуваннях (задача 01) | `addParam` з `type: 'static'` і назвою «Версія: …»: ядро показує його як пункт без дії й не реєструє значення в `Storage` |
 | Адреса файлу Версії (задача 02) | тека власного скрипта + `rkino.version.txt`, без query: Lampa дописує до URL плагіна `reset`/`email`/`logged`/`origin`, а CDN Pages query однаково не враховує. Адреса не `http(s)` — перевірки немає |
