@@ -32,6 +32,16 @@ test('settings component RKino has uak_host, uak_anihub, uak_debug', function ()
   assert.deepEqual([param(h, 'uak_debug').param.type, param(h, 'uak_debug').param.default], ['trigger', false]);
 });
 
+test('settings show «Версія: dev» as a row without action when src is not built', function () {
+  var h = boot();
+  var rows = h.calls.params.filter(function (p) { return /^Версія/.test(p.field.name); });
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].component, 'uak');
+  assert.equal(rows[0].field.name, 'Версія: dev');
+  // Core renders 'static' as a row whose OK does nothing (settings/component.js, params.js).
+  assert.equal(rows[0].param.type, 'static');
+});
+
 test('plugin loaded before app ready initialises on the app ready event', function () {
   var h = boot({ appready: false });
   assert.equal(h.calls.components.length, 0);
@@ -384,5 +394,5 @@ test('loading the plugin twice registers settings once', function () {
   var h = boot();
   create(h.env).start();
   assert.equal(h.calls.components.length, 1);
-  assert.equal(h.calls.params.length, 3);
+  assert.equal(h.calls.params.length, 4);
 });

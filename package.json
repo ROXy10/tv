@@ -4,7 +4,7 @@
   "private": true,
   "description": "RKino — плагін для Lampa на базі uakino і AniHub",
   "scripts": {
-    "build": "cat src/core.js src/plugin.js > dist/rkino.js",
+    "build": "node tools/build.js",
     "test": "node --test \"test/*.test.js\"",
     "dev": "node tools/dev-proxy.js"
   },

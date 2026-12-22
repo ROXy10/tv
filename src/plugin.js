@@ -112,6 +112,12 @@
         param: { name: KEYS.debug, type: 'trigger', default: false },
         field: { name: 'Режим налагодження', description: 'Кроки й статуси в Noty (RKino:) і console (UAK:)' }
       });
+      // core.VERSION comes from tools/build.js; unbuilt src has none.
+      api.addParam({
+        component: 'uak',
+        param: { name: 'uak_version', type: 'static' },
+        field: { name: 'Версія: ' + (core.VERSION || 'dev') }
+      });
     }
 
     // --- task: one loader-wrapped step of the flow ---

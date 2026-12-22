@@ -6,7 +6,9 @@ var fs = require('node:fs');
 var os = require('node:os');
 var path = require('node:path');
 var zlib = require('node:zlib');
+var vm = require('node:vm');
 var devProxy = require('../tools/dev-proxy.js');
+var build = require('../tools/build.js');
 
 function listen(server) {
   return new Promise(function (resolve) {
@@ -150,6 +152,27 @@ test('serves the built plugin at /rkino.js', async function (t) {
   var body = await res.text();
   assert.ok(body.endsWith('/* plugin */'), 'the build follows the dev prelude');
   assert.ok(body.indexOf("Lampa.Storage.set('uak_dev_proxy', '" + s.base + "/')") !== -1, 'the prelude points uak_dev_proxy at this proxy');
+});
+
+test('serves the Version file next to /rkino.js, equal to the Version in the served build', async function (t) {
+  var dir = fs.mkdtempSync(path.join(os.tmpdir(), 'uak-proxy-build-'));
+  build.build(dir);
+  var proxy = devProxy.createServer({ dist: path.join(dir, 'rkino.js'), log: function () {} });
+  var base = await listen(proxy);
+  t.after(function () { proxy.close(); proxy.closeAllConnections(); });
+
+  var res = await fetch(base + '/' + build.VERSION_FILE);
+  assert.equal(res.status, 200);
+  assert.equal(res.headers.get('access-control-allow-origin'), '*');
+  assert.equal(res.headers.get('cache-control'), 'no-store');
+  var version = await res.text();
+  assert.match(version, /^[0-9a-f]{8}$/);
+
+  // The served script runs as in a page without Lampa: the prelude skips, UAKCore stays global.
+  var sandbox = {};
+  vm.createContext(sandbox);
+  vm.runInContext(await (await fetch(base + '/rkino.js')).text(), sandbox);
+  assert.equal(sandbox.UAKCore.VERSION, version);
 });
 
 test('the dev prelude sets uak_dev_proxy in Lampa and is harmless without Lampa', async function (t) {

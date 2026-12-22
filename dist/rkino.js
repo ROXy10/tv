@@ -1058,6 +1058,7 @@ var UAKCore = (function () {
 })();
 
 if (typeof module !== 'undefined' && module.exports) module.exports = UAKCore;
+UAKCore.VERSION = 'abbe0f69';
 /* RKino: Lampa glue (network, UI, settings, init). ES5 only. */
 (function (root, core) {
   'use strict';
@@ -1171,6 +1172,12 @@ if (typeof module !== 'undefined' && module.exports) module.exports = UAKCore;
         component: 'uak',
         param: { name: KEYS.debug, type: 'trigger', default: false },
         field: { name: 'Режим налагодження', description: 'Кроки й статуси в Noty (RKino:) і console (UAK:)' }
+      });
+      // core.VERSION comes from tools/build.js; unbuilt src has none.
+      api.addParam({
+        component: 'uak',
+        param: { name: 'uak_version', type: 'static' },
+        field: { name: 'Версія: ' + (core.VERSION || 'dev') }
       });
     }
 

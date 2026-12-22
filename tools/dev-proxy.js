@@ -5,6 +5,7 @@
  *   GET|POST /?url=<enc>  -> forwards to <url>; X-Uak-H-<Name> request headers become <Name>
  *   OPTIONS               -> CORS preflight (X-Uak-H-* makes every request non-simple)
  *   GET /rkino.js         -> dist/rkino.js, re-read on each request, after a prelude that sets uak_dev_proxy
+ *   GET /rkino.version.txt -> the Version file next to that dist (the prelude is not part of the Version)
  *   GET /lampa/...        -> web Lampa from lampa.mx, so the page itself is on 127.0.0.1
  * Mimics the Android native client: follows redirects, default User-Agent "Mozilla/5.0",
  * Content-Length > 2 MiB -> "[Response too large, skipped]", network failure -> dropped connection (status 0).
@@ -14,6 +15,7 @@
 const http = require('node:http');
 const fs = require('node:fs');
 const path = require('node:path');
+const { VERSION_FILE } = require('./build.js');
 
 const HOST = '127.0.0.1';
 const PORT = 8787;
@@ -86,6 +88,20 @@ function createServer(opts = {}) {
         }
         res.writeHead(200, cors({ 'Content-Type': 'application/javascript; charset=utf-8', 'Cache-Control': 'no-store' }));
         res.end(devPrelude(`http://${req.headers.host || `${HOST}:${PORT}`}/`) + data);
+      });
+      return;
+    }
+
+    if (req.method === 'GET' && url.pathname === `/${VERSION_FILE}`) {
+      const file = path.join(path.dirname(dist), VERSION_FILE);
+      fs.readFile(file, (err, data) => {
+        if (err) {
+          res.writeHead(404, cors({ 'Content-Type': 'text/plain' }));
+          res.end(`no Version file at ${file}: run npm run build`);
+          return;
+        }
+        res.writeHead(200, cors({ 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store' }));
+        res.end(data);
       });
       return;
     }
