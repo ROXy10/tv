@@ -690,7 +690,11 @@
     function SeriesScreen(object) {
       var $ = jq();
       var data = screens[object.uak_screen];
+      // Core body has overflow hidden: a screen scrolls itself, like core components.
+      var scroll = new Lampa.Scroll({ mask: true, over: true, step: 300 });
       var html = $('<div class="uak-series"></div>');
+      // The Autonext notice is position:fixed, so it stays out of the transformed Scroll body.
+      var root = $('<div class="uak-series-root"></div>').append(scroll.render(true));
       var tabsRow = $('<div class="uak-series__tabs"></div>');
       var grid = $('<div class="uak-series__grid"></div>');
       var bar = $('<div class="uak-series__buttons"></div>');
@@ -720,6 +724,12 @@
         last = el;
         zone = where;
         if (where === 'grid') lastCard = el;
+        scroll.update(el, true);
+      }
+
+      // uak_debug: who takes the remote while this screen is on top (TV only, other plugins).
+      function onController(e) {
+        if (Lampa.Activity.active() === object && flag(KEYS.debug)) noty('пульт → ' + core.escapeHtml(String(e && e.name)));
       }
 
       // Select hides itself before onSelect and onBack, so both hand the remote back to the screen.
@@ -817,7 +827,7 @@
         notice = $('<div class="uak-autonext"><div class="uak-autonext__text"></div><div class="uak-autonext__name"></div>' +
           '<div class="uak-autonext__hint">ОК — зараз, «Назад» — скасувати</div></div>');
         notice.find('.uak-autonext__name').text(ep.title);
-        html.append(notice);
+        root.append(notice);
         function cancel() {
           stopCountdown();
           Lampa.Controller.toggle('content');
@@ -901,6 +911,9 @@
       }
 
       this.create = function () {
+        scroll.minus();
+        // Element.append, not jQuery: core Scroll appends to a DOM node.
+        scroll.append(html[0]);
         // Restored after a restart, the screen has no data and stays empty.
         if (!data) return;
         ctx = { card: data.card, source: data.source, title: data.title, voices: data.voices, menu: { reshow: function () {} } };
@@ -919,6 +932,7 @@
         opened[i] = data.voices;
         show(i);
         Lampa.Timeline.listener.follow('update', onTimeline);
+        if (Lampa.Controller.listener) Lampa.Controller.listener.follow('toggle', onController);
       };
 
       function focusOn(el) {
@@ -950,11 +964,13 @@
 
       this.pause = function () {};
       this.stop = function () {};
-      this.render = function (js) { return js ? html[0] : html; };
+      this.render = function (js) { return js ? root[0] : root; };
       this.destroy = function () {
         Lampa.Timeline.listener.remove('update', onTimeline);
+        if (Lampa.Controller.listener) Lampa.Controller.listener.remove('toggle', onController);
         stopCountdown();
-        html.remove();
+        scroll.destroy();
+        root.remove();
       };
     }
 

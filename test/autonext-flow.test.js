@@ -61,6 +61,7 @@ test('external: back at ≥ 90 % → «Наступна Серія через 5 
   h.returnFromPlayer(95);
   assert.equal(countdown(h).find('.uak-autonext__text').text(), 'Наступна Серія через 5 с');
   assert.equal(countdown(h).find('.uak-autonext__name').text(), 'Серія 3');
+  assert.equal(countdown(h).closest('.scroll').length, 0, 'position:fixed would move with the transformed Scroll body');
   assert.equal(h.focused(), cards(h)[2], 'the next Episode card is focused');
   var net = h.calls.net.length;
   h.tick(4000);

@@ -67,6 +67,21 @@ function makeEnv(opts) {
   var views = Object.assign({}, opts.views);
   calls.activity = [];
   calls.navigator = [];
+  // Scroll.update targets: { el, center }.
+  calls.scroll = [];
+
+  // Core Scroll: .scroll > .scroll__content > .scroll__body; update() records where it would scroll to.
+  function Scroll(params) {
+    var html = $('<div class="scroll"><div class="scroll__content"><div class="scroll__body"></div></div></div>');
+    var body = html.find('.scroll__body');
+    this.params = function () { return params || {}; };
+    this.minus = function () { html.addClass('layer--wheight'); };
+    this.append = function (object) { body.append(object); };
+    this.body = function (js) { return js ? body[0] : body; };
+    this.render = function (js) { return js ? html[0] : html; };
+    this.update = function (el, center) { calls.scroll.push({ el: el && el.jquery ? el[0] : el, center: !!center }); };
+    this.destroy = function () { html.remove(); };
+  }
 
   function Reguest() {
     var live = true;
@@ -243,6 +258,7 @@ function makeEnv(opts) {
       }
     },
     Utils: { hash: lampaHash },
+    Scroll: Scroll,
     Reguest: Reguest
   };
 

@@ -125,6 +125,44 @@ test('remote: up from the tabs → the buttons, left past the tabs → menu; the
   assert.match(h.$('#uak-style').text(), /\.uak-series__tabs\{[^}]*overflow-x:auto/);
 });
 
+function lastScroll(h) {
+  return h.calls.scroll[h.calls.scroll.length - 1];
+}
+
+test('the screen scrolls itself: it lives in a core Scroll that centres every focused element', function () {
+  var h = boot();
+  openWalkingDead(h);
+  assert.equal(h.screen().find('.scroll .scroll__body > .uak-series').length, 1, 'core body has overflow hidden');
+  assert.deepEqual(lastScroll(h), { el: cards(h)[0], center: true }, 'the first focus is scrolled to as well');
+  h.key('down');
+  assert.deepEqual(lastScroll(h), { el: cards(h)[4], center: true }, 'a row below the fold comes into view');
+  h.key('up');
+  h.key('up');
+  assert.deepEqual(lastScroll(h), { el: tabs(h)[0], center: true });
+  h.key('up');
+  assert.deepEqual(lastScroll(h), { el: h.screen().find('.uak-series__btn--voice')[0], center: true });
+});
+
+test('uak_debug: a controller that takes the remote from the open screen shows in a Noty, until the screen is gone', function () {
+  var h = boot({ store: { uak_debug: true } });
+  openWalkingDead(h);
+  var before = h.calls.noty.length;
+  h.Lampa.Controller.listener.send('toggle', { name: 'full_start' });
+  assert.deepEqual(h.calls.noty.slice(before), ['RKino: пульт → full_start']);
+  h.key('back');
+  before = h.calls.noty.length;
+  h.Lampa.Controller.listener.send('toggle', { name: 'head' });
+  assert.equal(h.calls.noty.length, before, 'the listener is removed with the screen');
+});
+
+test('without uak_debug a controller toggle on the screen shows nothing', function () {
+  var h = boot();
+  openWalkingDead(h);
+  var before = h.calls.noty.length;
+  h.Lampa.Controller.listener.send('toggle', { name: 'full_start' });
+  assert.equal(h.calls.noty.length, before);
+});
+
 test('OK on a tab opens its Season under the loader: its Episodes, the tab active, focus stays on the tab', function () {
   var h = boot();
   openWalkingDead(h);
