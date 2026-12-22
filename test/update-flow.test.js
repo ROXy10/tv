@@ -15,11 +15,12 @@ var OWN = '1a2b3c4d';
 var RELEASE = '9f8e7d6c';
 var DUNE2 = { id: 693134, title: 'Дюна: Частина друга', original_title: 'Dune: Part Two', release_date: '2024-02-27' };
 var HOUR = 60 * 60 * 1000;
+var MIN15 = 15 * 60 * 1000;
 
 /** opts.script / opts.version override the own script address and the embedded Version (null = none). */
 function boot(opts) {
   opts = opts || {};
-  var h = makeEnv({ script: 'script' in opts ? opts.script : SCRIPT, store: opts.store });
+  var h = makeEnv({ script: 'script' in opts ? opts.script : SCRIPT, store: opts.store, at: opts.at });
   // As tools/build.js does: UAKCore.VERSION is set before plugin.js runs.
   core.VERSION = 'version' in opts ? opts.version : OWN;
   try {
@@ -28,6 +29,20 @@ function boot(opts) {
     delete core.VERSION;
   }
   return h;
+}
+
+/** Lampa after location.reload(): a fresh plugin over the same Storage, ms later; opts.version = the build the CDN gave. */
+function reboot(h, ms, opts) {
+  return boot(Object.assign({ store: h.store, at: h.now() + ms }, opts));
+}
+
+/** «Оновити зараз» on a new Release, then the reload ms later, where the CDN still gave the old rkino.js. */
+function updateToStale(ms) {
+  var h = boot();
+  h.respond({ ok: RELEASE });
+  press(h, openCard(h));
+  pick(h, 'Оновити зараз');
+  return reboot(h, ms);
 }
 
 function openCard(h, movie) {
@@ -63,6 +78,57 @@ test('T20: a new Release → «Є нова версія RKino» before the searc
   assert.equal(h.calls.reload, 1);
   assert.deepEqual(urls(h), [VERSION_URL]);
   assert.deepEqual(h.calls.noty, []);
+});
+
+test('«Оновити зараз» writes uak_update — the Release Version and the time — before the reload', function () {
+  var h = boot();
+  h.respond({ ok: RELEASE });
+  var screen = openCard(h);
+  h.tick(5000);
+  press(h, screen);
+  pick(h, 'Оновити зараз');
+  assert.deepEqual(h.store.uak_update, { version: RELEASE, t: Date.UTC(2026, 11, 22, 12, 0, 5) });
+});
+
+test('after the reload the CDN still gives the old build, < 15 min → no update menu, the search goes on', function () {
+  var h = updateToStale(30 * 1000);
+  h.respond({ ok: RELEASE });
+  var screen = openCard(h);
+  assert.deepEqual(urls(h), [VERSION_URL], 'the first Card after the reload asks');
+  h.respond({ ok: fixture('search-dune-uk.html') });
+  h.respond({ ok: fixture('playlists-film.json') });
+  h.tick(MIN15 - 30 * 1000 - 1);
+  press(h, screen);
+  assert.equal(h.calls.net[1].url, 'https://uakino.best/index.php?do=search');
+  assert.equal(h.calls.select.length, 1);
+  assert.equal(h.lastSelect().title, 'UAKino — Озвучка');
+});
+
+test('15 min after «Оновити зараз» the same Release Version is offered again', function () {
+  var h = updateToStale(30 * 1000);
+  h.respond({ ok: RELEASE });
+  var screen = openCard(h);
+  h.tick(MIN15 - 30 * 1000);
+  press(h, screen);
+  assert.equal(h.lastSelect().title, 'Є нова версія RKino');
+  assert.deepEqual(urls(h), [VERSION_URL], 'no search before the answer');
+});
+
+test('right after the reload the Release Version is another one → the menu at once', function () {
+  var h = updateToStale(30 * 1000);
+  h.respond({ ok: 'abcdef01' });
+  press(h, openCard(h));
+  assert.equal(h.lastSelect().title, 'Є нова версія RKino');
+});
+
+test('garbage or an old format in uak_update counts as no record', function () {
+  var junk = ['', 'garbage', 42, null, [], { version: RELEASE }, { version: RELEASE, t: 'now' }, { v: RELEASE, t: Date.UTC(2026, 11, 22, 12) }];
+  junk.forEach(function (value) {
+    var h = boot({ store: { uak_update: value } });
+    h.respond({ ok: RELEASE });
+    press(h, openCard(h));
+    assert.equal(h.lastSelect().title, 'Є нова версія RKino', JSON.stringify(value));
+  });
 });
 
 test('«Пізніше» → the usual search starts; the next Card does not offer that Version again', function () {

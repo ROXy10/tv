@@ -956,6 +956,8 @@
 
     var VERSION_TIMEOUT = 5000;
     var CHECK_EVERY = 60 * 60 * 1000;
+    // Pages CDN keeps files up to 10 min (max-age=600).
+    var UPDATE_WINDOW = 15 * 60 * 1000;
     var VERSION_URL = core.versionUrl(script && script.src);
     // Memory only: after a reload the first Card screen asks again.
     var release = { version: null, checked: null, deferred: null };
@@ -979,9 +981,16 @@
       }
     }
 
-    /** The one place deciding the offer on a press: a known Release Version, not ours, not deferred in this run. */
+    /** The one place deciding the offer on a press: a known Release Version, not ours, not deferred, not just updated to. */
     function offerUpdate() {
-      return !!release.version && release.version !== VERSION && release.version !== release.deferred;
+      return !!release.version && release.version !== VERSION && release.version !== release.deferred &&
+        !justUpdated(release.version);
+    }
+
+    // The CDN caches rkino.js and the Version file apart, so right after a reload the old build may still come.
+    function justUpdated(version) {
+      var u = stored(KEYS.update);
+      return !!u && u.version === version && typeof u.t === 'number' && now() - u.t < UPDATE_WINDOW;
     }
 
     // «Пізніше» goes on with the button's flow; Back defers the same way but stays on the Card screen.
@@ -991,7 +1000,10 @@
         title: 'Є нова версія RKino',
         items: [{ title: 'Оновити зараз', reload: true }, { title: 'Пізніше' }],
         onSelect: function (item) {
-          if (item.reload) return env.location.reload();
+          if (item.reload) {
+            Lampa.Storage.set(KEYS.update, { version: version, t: now() });
+            return env.location.reload();
+          }
           release.deferred = version;
           search(card, back);
         },

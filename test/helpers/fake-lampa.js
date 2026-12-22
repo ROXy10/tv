@@ -45,7 +45,8 @@ function makeEnv(opts) {
   // Controlled clock: env.setTimeout fires only from tick(), env.Date reads EPOCH + the ticked time.
   var EPOCH = Date.UTC(2026, 11, 22, 12, 0, 0);
   var timers = [];
-  var now = 0;
+  // opts.at = ms on env.Date's clock at start, e.g. another env's now() to continue its time after a reload.
+  var now = opts.at ? opts.at - EPOCH : 0;
   var timerSeq = 0;
   var calls = { noty: [], components: [], params: [], net: [], rating: [], log: [], loading: [], toggle: [], select: [], play: [], playlist: [], focus: [], reload: 0 };
   var responses = [];

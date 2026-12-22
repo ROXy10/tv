@@ -11,7 +11,8 @@ var UAKCore = (function () {
     anihub: 'uak_anihub',
     debug: 'uak_debug',
     devProxy: 'uak_dev_proxy',
-    choices: 'uak_choices'
+    choices: 'uak_choices',
+    update: 'uak_update'
   };
   var PROXY_HEADER_PREFIX = 'X-Uak-H-';
   // Menu level names (§4.7).
