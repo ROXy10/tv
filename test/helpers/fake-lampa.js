@@ -197,7 +197,11 @@ function makeEnv(opts) {
       },
       add: function (n, c) { controllers[n] = c; },
       clear: function () { collection = []; focused = null; },
-      collectionSet: function (html) { collection = $(html).find('.selector').toArray(); },
+      // Core clearSelects: a new collection drops the focus until collectionFocus.
+      collectionSet: function (html) {
+        collection = $(html).find('.selector').toArray();
+        focused = null;
+      },
       // Core skips an invisible target; jsdom has no layout, so every element counts as visible.
       collectionFocus: function (target, html) {
         target = target && target.jquery ? target[0] : target;

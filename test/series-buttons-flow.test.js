@@ -61,7 +61,7 @@ function searchWalkingDead(h, playlist) {
   press(h, TWD);
 }
 
-test('«Озвучка: …» names the shown Voice and lists the Voices in menu order, the saved one highlighted', function () {
+test('«Озвучка: …» names the shown Voice and lists the Voices in menu order, the shown one highlighted', function () {
   var h = boot({ store: { uak_choices: { tv_1402: { source: 'uakino', studio: 'кіно', player: 'ashdi', t: 1 } } } });
   searchWalkingDead(h);
   assert.equal(button(h, 'voice').text(), 'Озвучка: Кіно');
@@ -73,7 +73,7 @@ test('«Озвучка: …» names the shown Voice and lists the Voices in menu
   assert.deepEqual(s.items.map(function (i) { return !!i.selected; }), [false, true, false, false]);
 });
 
-test('without a saved choice the Voice list highlights nothing; the remote reaches the button from the grid', function () {
+test('without a saved choice the Voice list highlights the shown one; the remote reaches the button from the grid', function () {
   var h = boot();
   searchWalkingDead(h);
   assert.equal(button(h, 'voice').text(), 'Озвучка: DniproFilm');
@@ -81,28 +81,64 @@ test('without a saved choice the Voice list highlights nothing; the remote reach
   h.key('up');
   h.key('up');
   h.key('enter');
-  assert.deepEqual(h.lastSelect().items.map(function (i) { return !!i.selected; }), [false, false, false, false]);
+  assert.deepEqual(h.lastSelect().items.map(function (i) { return !!i.selected; }), [true, false, false, false]);
 });
 
-test('picking a Voice redraws the grid with no request and keeps the focus on the button', function () {
+test('picking a Voice redraws the grid with no request, keeps the focus on the button and is saved at once', function () {
   var h = boot();
   searchWalkingDead(h);
   var before = h.calls.net.length;
   h.key('up');
   h.key('up');
   h.key('enter');
+  var picked = h.lastSelect().items[2].voice;
   h.lastSelect().onSelect(h.lastSelect().items[2]);
   assert.equal(h.calls.net.length, before, 'no request');
   assert.equal(shownVoice(h), 'Сезон 1 • Субтитри');
   assert.equal(button(h, 'voice').text(), 'Озвучка: Субтитри');
   assert.equal(h.calls.toggle[h.calls.toggle.length - 1], 'content');
   assert.equal(h.focused(), button(h, 'voice')[0]);
+  var saved = h.store.uak_choices.tv_1402;
+  assert.deepEqual([saved.source, saved.studio, saved.player], ['uakino', picked.studio, picked.player], 'saved before any play');
+  h.key('enter');
+  assert.deepEqual(h.lastSelect().items.map(function (i) { return !!i.selected; }), [false, false, true, false],
+    'reopened, the list marks the picked Voice');
+  h.lastSelect().onBack();
   h.key('down');
   h.key('down');
   h.respond({ ok: fixture('ashdi-serial.html') });
   h.key('enter');
   assert.equal(h.calls.net[before].url, 'https://ashdi.vip/vod/1', 'the Episode of the picked Voice');
   assert.equal(h.calls.play.length, 1);
+});
+
+test('a Voice picked in the list is the one the screen shows when the Card is opened again', function () {
+  var h = boot();
+  searchWalkingDead(h);
+  button(h, 'voice').trigger('hover:enter');
+  h.lastSelect().onSelect(h.lastSelect().items[2]);
+  h.key('back');
+  assert.equal(h.activeComponent(), 'full');
+  searchWalkingDead(h);
+  assert.equal(button(h, 'voice').text(), 'Озвучка: Субтитри');
+  assert.equal(shownVoice(h), 'Сезон 1 • Субтитри');
+});
+
+test('remote between the rows ignores geometry: down from a button → the active tab, up from the tabs → the button left', function () {
+  var h = boot();
+  anihubScreen(h);
+  var tabs = h.screen().find('.uak-tab');
+  assert.ok(tabs.length > 1, 'a Franchise of several tabs');
+  h.key('up');
+  assert.equal(h.focused(), h.screen().find('.uak-tab--active')[0]);
+  h.key('up');
+  assert.equal(h.focused(), button(h, 'voice')[0], 'no button left yet → «Озвучка»');
+  h.key('left');
+  assert.equal(h.focused(), button(h, 'source')[0]);
+  h.key('down');
+  assert.equal(h.focused(), h.screen().find('.uak-tab--active')[0], 'the active tab, wherever it sits');
+  h.key('up');
+  assert.equal(h.focused(), button(h, 'source')[0], 'back to the button left');
 });
 
 test('Back from the Voice list returns the remote to the screen, the grid unchanged', function () {

@@ -702,6 +702,7 @@
       // last: any element focused last (a button, tab or card); zone: where it is.
       var last = null;
       var lastCard = null;
+      var lastButton = null;
       // The card "where I stopped" in the grid shown, focused when nothing else was.
       var resume = null;
       var zone = 'grid';
@@ -724,6 +725,7 @@
         last = el;
         zone = where;
         if (where === 'grid') lastCard = el;
+        if (where === 'buttons') lastButton = el;
         scroll.update(el, true);
       }
 
@@ -733,12 +735,13 @@
       }
 
       // Select hides itself before onSelect and onBack, so both hand the remote back to the screen.
+      // The pick is saved at once, so the list and the next visit both show it.
       function showVoiceSelect(ctx) {
-        var saved = core.pickVoice(ctx.voices, savedChoice(ctx.card));
         Lampa.Select.show({
           title: ctx.source.name + ' — ' + core.LEVEL.voice,
-          items: ctx.voices.map(function (v, i) { return voiceItem(v, i === saved); }),
+          items: ctx.voices.map(function (v) { return voiceItem(v, v === shown); }),
           onSelect: function (item) {
+            saveChoice(ctx, item.voice);
             draw(ctx, item.voice);
             last = voiceBtn[0];
             Lampa.Controller.toggle('content');
@@ -882,10 +885,11 @@
         draw(ctx, voices[Math.max(0, core.pickVoice(voices, savedChoice(data.card), shown))]);
       }
 
-      // The remote stays on the tab; the redrawn grid is handed to the Navigator.
+      // The redrawn grid is handed to the Navigator; collectionSet drops the focus, so it goes back on the tab.
       function switchTab(i) {
         show(i);
         Lampa.Controller.collectionSet(html);
+        focusOn(tabsRow.children()[i]);
       }
 
       // A failure or cancel keeps the previous tab: runTask closes the loader and the Noty is its own.
@@ -939,7 +943,12 @@
         Lampa.Controller.collectionFocus(el, html);
       }
 
-      // Between the grid and the tabs the remote goes to the active tab and back to the card it left, not by geometry.
+      function activeTab() {
+        return tabsRow.find('.uak-tab--active')[0];
+      }
+
+      // Between the rows the remote goes to the active tab, the card or button it left, not by geometry:
+      // core Navigator moves only straight, so a short tab or button row has nothing under it.
       this.start = function () {
         Lampa.Controller.add('content', {
           toggle: function () {
@@ -950,11 +959,13 @@
           left: function () { move('left', 'menu'); },
           right: function () { move('right'); },
           up: function () {
-            if (zone === 'grid' && grid.children().index(lastCard) < GRID_COLS) focusOn(tabsRow.find('.uak-tab--active')[0]);
+            if (zone === 'grid' && grid.children().index(lastCard) < GRID_COLS) focusOn(activeTab());
+            else if (zone === 'tabs') focusOn(lastButton || voiceBtn[0]);
             else move('up', 'head');
           },
           down: function () {
             if (zone === 'tabs') focusOn(lastCard || resume);
+            else if (zone === 'buttons') focusOn(activeTab());
             else move('down');
           },
           back: function () { Lampa.Activity.backward(); }

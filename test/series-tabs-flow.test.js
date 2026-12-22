@@ -143,6 +143,20 @@ test('the screen scrolls itself: it lives in a core Scroll that centres every fo
   assert.deepEqual(lastScroll(h), { el: h.screen().find('.uak-series__btn--voice')[0], center: true });
 });
 
+test('down from the buttons → the active tab, not the one under the button; down again → the card left', function () {
+  var h = boot();
+  openWalkingDead(h);
+  h.respond({ ok: playlist(['DniproFilm (1-3)'], 3, 3000) });
+  openTab(h, 2);
+  assert.equal(active(h), 'Сезон 5');
+  h.key('up');
+  assert.equal(h.focused(), h.screen().find('.uak-series__btn--voice')[0]);
+  h.key('down');
+  assert.equal(h.focused(), tabs(h)[2]);
+  h.key('down');
+  assert.equal(h.focused(), cards(h)[0]);
+});
+
 test('uak_debug: a controller that takes the remote from the open screen shows in a Noty, until the screen is gone', function () {
   var h = boot({ store: { uak_debug: true } });
   openWalkingDead(h);
@@ -175,9 +189,7 @@ test('OK on a tab opens its Season under the loader: its Episodes, the tab activ
   assert.deepEqual(h.calls.loading.slice(loading), ['start', 'stop']);
   assert.equal(active(h), 'Сезон 3');
   assert.deepEqual(shown(h), ['Серія 1 / Сезон 3 • DniproFilm', 'Серія 2 / Сезон 3 • DniproFilm', 'Серія 3 / Сезон 3 • DniproFilm']);
-  // Core Loading.stop toggles the saved controller back on.
-  h.Lampa.Controller.toggle('content');
-  assert.equal(h.focused(), tabs(h)[1]);
+  assert.equal(h.focused(), tabs(h)[1], 'the new collection keeps the focus on the tab');
   h.key('down');
   assert.equal(h.focused(), cards(h)[0], 'the new grid from its first card');
   h.respond({ ok: fixture('ashdi-serial.html') });
