@@ -1069,6 +1069,7 @@ var UAKCore = (function () {
     hostOf: hostOf,
     urlHost: urlHost,
     rewriteHost: rewriteHost,
+    VERSION_FILE: VERSION_FILE,
     versionUrl: versionUrl,
     parseVersion: parseVersion,
     errorText: errorText
@@ -1077,7 +1078,7 @@ var UAKCore = (function () {
 })();
 
 if (typeof module !== 'undefined' && module.exports) module.exports = UAKCore;
-UAKCore.VERSION = '7c97a888';
+UAKCore.VERSION = '4f47d9ab';
 /* RKino: Lampa glue (network, UI, settings, init). ES5 only. */
 (function (root, core) {
   'use strict';
@@ -1112,6 +1113,11 @@ UAKCore.VERSION = '7c97a888';
 
     function noty(text) {
       Lampa.Noty.show('RKino: ' + text);
+    }
+
+    // env.Date so tests can move the clock of every Storage timestamp.
+    function now() {
+      return new (env.Date || Date)().getTime();
     }
 
     /** err callback that tags the error with its site for errorText. */
@@ -1594,7 +1600,7 @@ UAKCore.VERSION = '7c97a888';
 
     function saveChoice(ctx, voice) {
       var value = { source: ctx.source.id, studio: voice.studio, player: voice.player, title: ctx.title && ctx.title.id,
-        t: new Date().getTime() };
+        t: now() };
       Lampa.Storage.set(KEYS.choices, core.saveChoice(choices(), core.choiceKey(ctx.card), value));
     }
 
@@ -2042,15 +2048,11 @@ UAKCore.VERSION = '7c97a888';
     // Memory only: after a reload the first Card screen asks again.
     var release = { version: null, checked: null, deferred: null };
 
-    function now() {
-      return new (env.Date || Date)().getTime();
-    }
-
     function checkRelease(e) {
-      if (e.type !== 'complite' || !VERSION || !VERSION_URL) return;
-      if (release.checked !== null && now() - release.checked < CHECK_EVERY) return;
-      release.checked = now();
       try {
+        if (e.type !== 'complite' || !VERSION || !VERSION_URL) return;
+        if (release.checked !== null && now() - release.checked < CHECK_EVERY) return;
+        release.checked = now();
         request(VERSION_URL, { quiet: true, timeout: VERSION_TIMEOUT }, function (body) {
           var v = core.parseVersion(body);
           if (v) release.version = v;
@@ -2061,7 +2063,7 @@ UAKCore.VERSION = '7c97a888';
       }
     }
 
-    /** The one place deciding the offer on a press: a known Release Version, not ours, not deferred, not just updated to. */
+    // Decided on the press, not on the answer: a slow Version file must not hold up the search.
     function offerUpdate() {
       return !!release.version && release.version !== VERSION && release.version !== release.deferred &&
         !justUpdated(release.version);
@@ -2099,7 +2101,8 @@ UAKCore.VERSION = '7c97a888';
     function search(card, back) {
       if (!netMode()) {
         noty('потрібен Android-застосунок Lampa');
-        return;
+        // After «Пізніше» the hidden Select still holds the remote.
+        return Lampa.Controller.toggle(back);
       }
       openCard(card, back);
     }
@@ -2122,8 +2125,8 @@ UAKCore.VERSION = '7c97a888';
      * which in the current layout sits in the hidden list behind "Смотреть", so it shows up there as an item.
      */
     function addButton(e) {
-      if (e.type !== 'complite') return;
       try {
+        if (e.type !== 'complite') return;
         var $ = jq();
         var root = e.object.activity.render();
         var card = e.data.movie;

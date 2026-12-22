@@ -262,6 +262,9 @@ test('a broken full event does not throw into Lampa listeners', function () {
   assert.doesNotThrow(function () {
     h.Lampa.Listener.send('full', { type: 'complite', data: {} });
   });
+  assert.doesNotThrow(function () {
+    h.Lampa.Listener.send('full', null);
+  });
 });
 
 var NEED_ANDROID = 'RKino: потрібен Android-застосунок Lampa';

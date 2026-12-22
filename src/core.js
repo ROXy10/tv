@@ -1069,6 +1069,7 @@ var UAKCore = (function () {
     hostOf: hostOf,
     urlHost: urlHost,
     rewriteHost: rewriteHost,
+    VERSION_FILE: VERSION_FILE,
     versionUrl: versionUrl,
     parseVersion: parseVersion,
     errorText: errorText

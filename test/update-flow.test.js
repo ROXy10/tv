@@ -10,7 +10,7 @@ var makeEnv = require('./helpers/fake-lampa.js');
 var PAGES = 'https://roxy10.github.io/tv/dist/';
 // Lampa appends reset, email, logged and origin to a plugin URL.
 var SCRIPT = PAGES + 'rkino.js?reset=0.42&logged=false&origin=bGFtcGE%3D';
-var VERSION_URL = PAGES + 'rkino.version.txt';
+var VERSION_URL = PAGES + core.VERSION_FILE;
 var OWN = '1a2b3c4d';
 var RELEASE = '9f8e7d6c';
 var DUNE2 = { id: 693134, title: 'Дюна: Частина друга', original_title: 'Dune: Part Two', release_date: '2024-02-27' };
@@ -20,7 +20,7 @@ var MIN15 = 15 * 60 * 1000;
 /** opts.script / opts.version override the own script address and the embedded Version (null = none). */
 function boot(opts) {
   opts = opts || {};
-  var h = makeEnv({ script: 'script' in opts ? opts.script : SCRIPT, store: opts.store, at: opts.at });
+  var h = makeEnv({ script: 'script' in opts ? opts.script : SCRIPT, store: opts.store, at: opts.at, platform: opts.platform });
   // As tools/build.js does: UAKCore.VERSION is set before plugin.js runs.
   core.VERSION = 'version' in opts ? opts.version : OWN;
   try {
@@ -40,7 +40,7 @@ function reboot(h, ms, opts) {
 function updateToStale(ms) {
   var h = boot();
   h.respond({ ok: RELEASE });
-  press(h, openCard(h));
+  pressRKino(openCard(h));
   pick(h, 'Оновити зараз');
   return reboot(h, ms);
 }
@@ -49,7 +49,7 @@ function openCard(h, movie) {
   return h.showCard(h.cardRoot(), movie || DUNE2);
 }
 
-function press(h, screen) {
+function pressRKino(screen) {
   screen.root.find('.uak-flag').trigger('hover:enter');
 }
 
@@ -69,7 +69,7 @@ test('T20: a new Release → «Є нова версія RKino» before the searc
   h.respond({ ok: RELEASE });
   var screen = openCard(h);
   assert.deepEqual(urls(h), [VERSION_URL], 'the Version file is asked on the Card screen');
-  press(h, screen);
+  pressRKino(screen);
   var menu = h.lastSelect();
   assert.equal(menu.title, 'Є нова версія RKino');
   assert.deepEqual(menu.items.map(function (i) { return i.title; }), ['Оновити зараз', 'Пізніше']);
@@ -85,7 +85,7 @@ test('«Оновити зараз» writes uak_update — the Release Version an
   h.respond({ ok: RELEASE });
   var screen = openCard(h);
   h.tick(5000);
-  press(h, screen);
+  pressRKino(screen);
   pick(h, 'Оновити зараз');
   assert.deepEqual(h.store.uak_update, { version: RELEASE, t: Date.UTC(2026, 11, 22, 12, 0, 5) });
 });
@@ -98,7 +98,7 @@ test('after the reload the CDN still gives the old build, < 15 min → no update
   h.respond({ ok: fixture('search-dune-uk.html') });
   h.respond({ ok: fixture('playlists-film.json') });
   h.tick(MIN15 - 30 * 1000 - 1);
-  press(h, screen);
+  pressRKino(screen);
   assert.equal(h.calls.net[1].url, 'https://uakino.best/index.php?do=search');
   assert.equal(h.calls.select.length, 1);
   assert.equal(h.lastSelect().title, 'UAKino — Озвучка');
@@ -109,7 +109,7 @@ test('15 min after «Оновити зараз» the same Release Version is off
   h.respond({ ok: RELEASE });
   var screen = openCard(h);
   h.tick(MIN15 - 30 * 1000);
-  press(h, screen);
+  pressRKino(screen);
   assert.equal(h.lastSelect().title, 'Є нова версія RKino');
   assert.deepEqual(urls(h), [VERSION_URL], 'no search before the answer');
 });
@@ -117,7 +117,7 @@ test('15 min after «Оновити зараз» the same Release Version is off
 test('right after the reload the Release Version is another one → the menu at once', function () {
   var h = updateToStale(30 * 1000);
   h.respond({ ok: 'abcdef01' });
-  press(h, openCard(h));
+  pressRKino(openCard(h));
   assert.equal(h.lastSelect().title, 'Є нова версія RKino');
 });
 
@@ -126,7 +126,7 @@ test('garbage or an old format in uak_update counts as no record', function () {
   junk.forEach(function (value) {
     var h = boot({ store: { uak_update: value } });
     h.respond({ ok: RELEASE });
-    press(h, openCard(h));
+    pressRKino(openCard(h));
     assert.equal(h.lastSelect().title, 'Є нова версія RKino', JSON.stringify(value));
   });
 });
@@ -135,7 +135,7 @@ test('«Пізніше» → the usual search starts; the next Card does not off
   var h = boot();
   h.respond({ ok: RELEASE });
   var screen = openCard(h);
-  press(h, screen);
+  pressRKino(screen);
   h.respond({ ok: fixture('search-dune-uk.html') });
   h.respond({ ok: fixture('playlists-film.json') });
   pick(h, 'Пізніше');
@@ -146,17 +146,27 @@ test('«Пізніше» → the usual search starts; the next Card does not off
   var net = h.calls.net.length;
   h.respond({ ok: fixture('search-dune-uk.html') });
   h.respond({ ok: fixture('playlists-film.json') });
-  press(h, openCard(h));
+  pressRKino(openCard(h));
   assert.equal(h.calls.net[net].url, 'https://uakino.best/index.php?do=search', 'straight to the search, no Version request');
   assert.equal(h.lastSelect().title, 'UAKino — Озвучка');
   assert.equal(h.calls.select.filter(function (s) { return s.title === 'Є нова версія RKino'; }).length, 1);
+});
+
+test('«Пізніше» without the Android app → the Android Noty and the remote back on the Card screen', function () {
+  var h = boot({ platform: 'browser' });
+  h.respond({ ok: RELEASE });
+  pressRKino(openCard(h));
+  pick(h, 'Пізніше');
+  assert.deepEqual(h.calls.noty, ['RKino: потрібен Android-застосунок Lampa']);
+  assert.equal(h.Lampa.Controller.enabled().name, 'full_start', 'not left on the hidden Select');
+  assert.deepEqual(urls(h), [VERSION_URL], 'no search');
 });
 
 test('«Назад» in the update menu → the Card screen without a search, and the Version is deferred', function () {
   var h = boot();
   h.respond({ ok: RELEASE });
   var screen = openCard(h);
-  press(h, screen);
+  pressRKino(screen);
   h.lastSelect().onBack();
   assert.equal(h.calls.toggle[h.calls.toggle.length - 1], 'full_start');
   assert.deepEqual(urls(h), [VERSION_URL], 'no search');
@@ -164,7 +174,7 @@ test('«Назад» in the update menu → the Card screen without a search, an
 
   h.respond({ ok: fixture('search-dune-uk.html') });
   h.respond({ ok: fixture('playlists-film.json') });
-  press(h, screen);
+  pressRKino(screen);
   assert.equal(h.lastSelect().title, 'UAKino — Озвучка', 'the next press searches');
 });
 
@@ -174,7 +184,7 @@ test('the same Version as the Release → no update menu', function () {
   var screen = openCard(h);
   h.respond({ ok: fixture('search-dune-uk.html') });
   h.respond({ ok: fixture('playlists-film.json') });
-  press(h, screen);
+  pressRKino(screen);
   assert.equal(h.calls.select.length, 1);
   assert.equal(h.lastSelect().title, 'UAKino — Озвучка');
 });
@@ -186,10 +196,10 @@ test('the Version file failed or is not a Version → no menu and no Noty', func
     var screen = openCard(h);
     h.respond({ ok: fixture('search-dune-uk.html') });
     h.respond({ ok: fixture('playlists-film.json') });
-    press(h, screen);
+    pressRKino(screen);
     assert.equal(h.lastSelect().title, 'UAKino — Озвучка', JSON.stringify(answer));
     // uak_debug shows steps as Noty; a failed request of the check stays in the console.
-    assert.ok(h.calls.noty.every(function (t) { return t.indexOf('rkino.version.txt') === -1; }), JSON.stringify(answer));
+    assert.ok(h.calls.noty.every(function (t) { return t.indexOf(core.VERSION_FILE) === -1; }), JSON.stringify(answer));
   });
 });
 
@@ -197,7 +207,7 @@ test('no answer yet when «RKino» is pressed → the search goes on without wai
   var h = boot();
   h.hold();
   var screen = openCard(h);
-  press(h, screen);
+  pressRKino(screen);
   assert.equal(h.calls.net[1].url, 'https://uakino.best/index.php?do=search');
   assert.equal(h.calls.select.length, 0);
 });
@@ -213,7 +223,7 @@ test('a second Card within the hour asks nothing; after the hour it asks again',
   h.respond({ ok: RELEASE });
   var screen = openCard(h, { id: 3, title: 'Третя' });
   assert.deepEqual(urls(h), [VERSION_URL, VERSION_URL]);
-  press(h, screen);
+  pressRKino(screen);
   assert.equal(h.lastSelect().title, 'Є нова версія RKino');
 });
 

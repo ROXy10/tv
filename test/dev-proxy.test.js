@@ -154,9 +154,10 @@ test('serves the built plugin at /rkino.js', async function (t) {
   assert.ok(body.indexOf("Lampa.Storage.set('uak_dev_proxy', '" + s.base + "/')") !== -1, 'the prelude points uak_dev_proxy at this proxy');
 });
 
-test('serves the Version file next to /rkino.js, equal to the Version in the served build', async function (t) {
+test('/rkino.version.txt is the Version embedded in the served build, not a file beside it', async function (t) {
   var dir = fs.mkdtempSync(path.join(os.tmpdir(), 'uak-proxy-build-'));
   build.build(dir);
+  fs.writeFileSync(path.join(dir, build.VERSION_FILE), 'ffffffff');
   var proxy = devProxy.createServer({ dist: path.join(dir, 'rkino.js'), log: function () {} });
   var base = await listen(proxy);
   t.after(function () { proxy.close(); proxy.closeAllConnections(); });
@@ -173,6 +174,13 @@ test('serves the Version file next to /rkino.js, equal to the Version in the ser
   vm.createContext(sandbox);
   vm.runInContext(await (await fetch(base + '/rkino.js')).text(), sandbox);
   assert.equal(sandbox.UAKCore.VERSION, version);
+});
+
+test('a dist without an embedded Version → no Version file (404)', async function (t) {
+  var s = await setup(t);
+  var res = await fetch(s.base + '/' + build.VERSION_FILE);
+  assert.equal(res.status, 404);
+  assert.equal(res.headers.get('access-control-allow-origin'), '*');
 });
 
 test('the dev prelude sets uak_dev_proxy in Lampa and is harmless without Lampa', async function (t) {

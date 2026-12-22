@@ -359,7 +359,6 @@ function makeEnv(opts) {
       now = end;
     },
     timers: function () { return timers.length; },
-    // Milliseconds on env.Date's clock now.
     now: function () { return EPOCH + now; },
     // As core android.js timeCall after the external Програвач closes: the handler of the last play's timeline.
     returnFromPlayer: function (percent) {

@@ -10,7 +10,7 @@ var childProcess = require('node:child_process');
 var acorn = require('acorn');
 var makeEnv = require('./helpers/fake-lampa.js');
 
-var VERSION_FILE = 'rkino.version.txt';
+var VERSION_FILE = require('../tools/build.js').VERSION_FILE;
 
 var ROOT = path.join(__dirname, '..');
 function read(rel) { return fs.readFileSync(path.join(ROOT, rel), 'utf8'); }

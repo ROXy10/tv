@@ -11,8 +11,9 @@ const crypto = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
 
+const { VERSION_FILE } = require('../src/core.js');
+
 const ROOT = path.join(__dirname, '..');
-const VERSION_FILE = 'rkino.version.txt';
 
 function build(outDir) {
   const core = fs.readFileSync(path.join(ROOT, 'src', 'core.js'));
@@ -26,9 +27,15 @@ function build(outDir) {
   return version;
 }
 
+/** The Version that build() embedded in a rkino.js text, or null when there is none. */
+function embeddedVersion(js) {
+  const m = /^UAKCore\.VERSION = '([0-9a-f]{8})';$/m.exec(String(js));
+  return m ? m[1] : null;
+}
+
 if (require.main === module) {
   const out = path.resolve(process.argv[2] || path.join(ROOT, 'dist'));
   console.log(`RKino ${build(out)} -> ${out}`);
 }
 
-module.exports = { build, VERSION_FILE };
+module.exports = { build, embeddedVersion, VERSION_FILE };
