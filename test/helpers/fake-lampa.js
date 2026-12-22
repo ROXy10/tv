@@ -42,11 +42,12 @@ function makeEnv(opts) {
   var store = Object.assign({}, opts.store);
   // Core params.js defaults; the plugin's own come from addParam.
   var defaults = { player: 'inner', playlist_next: true };
-  // Controlled clock: env.setTimeout fires only from tick().
+  // Controlled clock: env.setTimeout fires only from tick(), env.Date reads EPOCH + the ticked time.
+  var EPOCH = Date.UTC(2026, 11, 22, 12, 0, 0);
   var timers = [];
   var now = 0;
   var timerSeq = 0;
-  var calls = { noty: [], components: [], params: [], net: [], rating: [], log: [], loading: [], toggle: [], select: [], play: [], playlist: [], focus: [] };
+  var calls = { noty: [], components: [], params: [], net: [], rating: [], log: [], loading: [], toggle: [], select: [], play: [], playlist: [], focus: [], reload: 0 };
   var responses = [];
   // Voice rating requests log to calls.rating and answer from their own queue, so flows that ignore the rating keep theirs.
   var ratings = [];
@@ -256,7 +257,12 @@ function makeEnv(opts) {
     clearTimeout: function (id) {
       timers = timers.filter(function (t) { return t.id !== id; });
     },
-    console: { log: function () { calls.log.push(Array.prototype.slice.call(arguments)); } }
+    console: { log: function () { calls.log.push(Array.prototype.slice.call(arguments)); } },
+    // opts.script = src of the plugin's own <script>; none = Lampa ran its cached copy.
+    document: { currentScript: opts.script ? { src: opts.script } : null },
+    location: { reload: function () { calls.reload++; } },
+    // A constructor returning an object makes `new env.Date()` that object.
+    Date: function () { return new Date(EPOCH + now); }
   };
   if (opts.androidJS !== false && (opts.platform || 'android') === 'android') env.AndroidJS = {};
 
@@ -352,6 +358,8 @@ function makeEnv(opts) {
       now = end;
     },
     timers: function () { return timers.length; },
+    // Milliseconds on env.Date's clock now.
+    now: function () { return EPOCH + now; },
     // As core android.js timeCall after the external Програвач closes: the handler of the last play's timeline.
     returnFromPlayer: function (percent) {
       var data = calls.play[calls.play.length - 1];

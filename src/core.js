@@ -968,6 +968,22 @@ var UAKCore = (function () {
     return String(url).replace(/^https?:\/\/(?:[a-z0-9-]+\.)*uakino\.[a-z]+(?=[\/?#]|$)/i, host);
   }
 
+  // --- Release (§4.9) ---
+
+  var VERSION_FILE = 'rkino.version.txt';
+
+  /** Own script src → URL of the Version file in the same folder; '' when src is not an http(s) URL. */
+  function versionUrl(src) {
+    var m = /^(https?:\/\/[^?#]*\/)[^\/?#]*(?:[?#]|$)/i.exec(String(src || ''));
+    return m ? m[1] + VERSION_FILE : '';
+  }
+
+  /** Version file body → the Version (8 hex), or null for anything else. */
+  function parseVersion(body) {
+    var v = String(body == null ? '' : body).trim();
+    return /^[0-9a-f]{8}$/.test(v) ? v : null;
+  }
+
   var CODE_TEXT = {
     notfound: 'нічого не знайдено',
     playlist: 'плейлист не отримано',
@@ -1052,6 +1068,8 @@ var UAKCore = (function () {
     hostOf: hostOf,
     urlHost: urlHost,
     rewriteHost: rewriteHost,
+    versionUrl: versionUrl,
+    parseVersion: parseVersion,
     errorText: errorText
   };
   return api;

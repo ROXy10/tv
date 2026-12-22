@@ -8,6 +8,10 @@
   function create(env) {
     var Lampa = env.Lampa;
     var KEYS = core.KEYS;
+    // Both are read while the script runs: later currentScript is another script or null.
+    var script = env.document && env.document.currentScript;
+    // tools/build.js sets core.VERSION before this file runs; unbuilt src has none.
+    var VERSION = core.VERSION;
 
     // --- util ---
 
@@ -112,11 +116,10 @@
         param: { name: KEYS.debug, type: 'trigger', default: false },
         field: { name: 'Режим налагодження', description: 'Кроки й статуси в Noty (RKino:) і console (UAK:)' }
       });
-      // core.VERSION comes from tools/build.js; unbuilt src has none.
       api.addParam({
         component: 'uak',
         param: { name: 'uak_version', type: 'static' },
-        field: { name: 'Версія: ' + (core.VERSION || 'dev') }
+        field: { name: 'Версія: ' + (VERSION || 'dev') }
       });
     }
 
@@ -650,9 +653,9 @@
       });
     }
 
-    function openCard(card) {
+    function openCard(card, back) {
       card = card || {};
-      openSource(card, cardSources(card), returnController());
+      openSource(card, cardSources(card), back);
     }
 
     // --- Series screen (Екран Серій, §4.7): a Lampa activity for serial Cards ---
@@ -949,14 +952,70 @@
       };
     }
 
+    // --- Release (§4.9): the Version file next to the own script, asked on the Card screen ---
+
+    var VERSION_TIMEOUT = 5000;
+    var CHECK_EVERY = 60 * 60 * 1000;
+    var VERSION_URL = core.versionUrl(script && script.src);
+    // Memory only: after a reload the first Card screen asks again.
+    var release = { version: null, checked: null, deferred: null };
+
+    function now() {
+      return new (env.Date || Date)().getTime();
+    }
+
+    function checkRelease(e) {
+      if (e.type !== 'complite' || !VERSION || !VERSION_URL) return;
+      if (release.checked !== null && now() - release.checked < CHECK_EVERY) return;
+      release.checked = now();
+      try {
+        request(VERSION_URL, { quiet: true, timeout: VERSION_TIMEOUT }, function (body) {
+          var v = core.parseVersion(body);
+          if (v) release.version = v;
+          else log('Version file: unknown format');
+        }, function () {});
+      } catch (err) {
+        log('Version check failed', err && err.message);
+      }
+    }
+
+    /** The one place deciding the offer on a press: a known Release Version, not ours, not deferred in this run. */
+    function offerUpdate() {
+      return !!release.version && release.version !== VERSION && release.version !== release.deferred;
+    }
+
+    // «Пізніше» goes on with the button's flow; Back defers the same way but stays on the Card screen.
+    function showUpdate(card, back) {
+      var version = release.version;
+      Lampa.Select.show({
+        title: 'Є нова версія RKino',
+        items: [{ title: 'Оновити зараз', reload: true }, { title: 'Пізніше' }],
+        onSelect: function (item) {
+          if (item.reload) return env.location.reload();
+          release.deferred = version;
+          search(card, back);
+        },
+        onBack: function () {
+          release.deferred = version;
+          Lampa.Controller.toggle(back);
+        }
+      });
+    }
+
     // --- init ---
 
-    function onButton(card) {
+    function search(card, back) {
       if (!netMode()) {
         noty('потрібен Android-застосунок Lampa');
         return;
       }
-      openCard(card);
+      openCard(card, back);
+    }
+
+    function onButton(card) {
+      var back = returnController();
+      if (offerUpdate()) showUpdate(card, back);
+      else search(card, back);
     }
 
     var BUTTON_HTML = '<div class="full-start__button selector view--uak" data-subtitle="на базі uakino і AniHub">' +
@@ -1058,6 +1117,7 @@
       addStyle();
       Lampa.Component.add(SCREEN, SeriesScreen);
       Lampa.Listener.follow('full', addButton);
+      Lampa.Listener.follow('full', checkRelease);
       if (Lampa.Controller.listener) Lampa.Controller.listener.follow('toggle', onToggle);
     }
 

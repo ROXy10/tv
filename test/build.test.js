@@ -31,8 +31,8 @@ function srcVersion() {
   return hash.digest('hex').slice(0, 8);
 }
 
-function boot(code) {
-  var h = makeEnv({ platform: 'browser' });
+function boot(code, script) {
+  var h = makeEnv({ platform: 'browser', script: script });
   var sandbox = h.env;
   sandbox.window = sandbox;
   vm.createContext(sandbox);
@@ -80,6 +80,20 @@ test('dist settings show «Версія: <8 hex>» of the build', function () {
 test('§7: dist is at most 100 KB unminified', function () {
   var size = fs.statSync(path.join(ROOT, 'dist/rkino.js')).size;
   assert.ok(size <= 100 * 1024, 'dist/rkino.js is ' + size + ' bytes');
+});
+
+test('dist offers an update only when the Version file next to it differs from its own Version', function () {
+  var script = 'https://cdn.jsdelivr.net/gh/roxy10/tv@0123abc/dist/rkino.js';
+  [[srcVersion(), 'RKino: потрібен Android-застосунок Lampa'], ['ffffffff', null]].forEach(function (c) {
+    var h = boot(read('dist/rkino.js'), script);
+    h.respond({ ok: c[0] });
+    var root = h.cardRoot();
+    h.openCard(root);
+    assert.deepEqual(h.calls.net.map(function (n) { return n.url; }), ['https://cdn.jsdelivr.net/gh/roxy10/tv@0123abc/dist/' + VERSION_FILE]);
+    root.find('.view--uak').trigger('hover:enter');
+    if (c[1]) assert.deepEqual([h.calls.select.length, h.calls.noty], [0, [c[1]]], 'same Version: the usual flow');
+    else assert.equal(h.lastSelect().title, 'Є нова версія RKino');
+  });
 });
 
 test('dist boots in a browser-like context and adds the button', function () {
