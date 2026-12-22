@@ -40,39 +40,6 @@ test('T9b: the external Програвач (Android, player = android) gets one 
   assert.deepEqual(h.calls.playlist, []);
 });
 
-var BEST = 'https://ashdi.vip/video22/1/serials/fanvox_sousou_no_frieren/frren_knczya_shlyaxu__01_104245/hls/1080/BqiXj3SRlOVCmw33/index.m3u8';
-
-test('ashdi: the highest quality of the HLS master plays, with the map of all', function () {
-  var h = boot({ store: { player: 'android' } });
-  h.master({ ok: fixture('ashdi-master.m3u8') });
-  var data = playEpisode(h, 2);
-  assert.deepEqual(h.calls.master.map(function (c) { return c.url; }), [SERIAL_FILE]);
-  assert.equal(data.url, BEST);
-  assert.deepEqual(Object.keys(data.quality), ['1080p', '720p', '480p']);
-  assert.equal(h.calls.play.length, 1);
-});
-
-test('ashdi: a master that fails or is not a master → it plays as is, no error Noty', function () {
-  var h = boot({ store: { player: 'android' } });
-  var data = playEpisode(h, 2);
-  assert.equal(h.calls.master.length, 1);
-  assert.equal(data.url, SERIAL_FILE);
-  assert.equal(data.quality, undefined);
-  assert.deepEqual(h.calls.noty, []);
-  var h2 = boot({ store: { player: 'android' } });
-  h2.master({ ok: '#EXTM3U\n#EXTINF:7.8,\nsegment1.ts\n' });
-  assert.equal(playEpisode(h2, 2).url, SERIAL_FILE);
-});
-
-test('ashdi: a lazy playlist item picks its highest quality too', function () {
-  var h = boot();
-  var list = playEpisode(h, 1).playlist;
-  h.respond({ ok: fixture('ashdi-serial.html') });
-  h.master({ ok: fixture('ashdi-master.m3u8') });
-  list[1].url(function () {});
-  assert.equal(list[1].url, BEST);
-});
-
 test('T9a: the built-in Програвач gets season and episode in data and in every playlist item', function () {
   var h = boot();
   var data = playEpisode(h, 2);

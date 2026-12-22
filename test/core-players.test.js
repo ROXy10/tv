@@ -67,55 +67,6 @@ test('fenixStreamUrl: hls_master_url + &token=<media token>', function () {
   assert.equal(core.fenixStreamUrl('<html>Bad Gateway</html>', 'MT'), null, 'a non-JSON body is no link, not a throw');
 });
 
-var ASHDI_MASTER = 'https://ashdi.vip/video22/1/serials/fanvox_sousou_no_frieren/frren_knczya_shlyaxu__01_104245/hls/BqiXj3SRlOVCmw33/index.m3u8';
-
-function ashdiVariant(h) {
-  return ASHDI_MASTER.replace('/hls/', '/hls/' + h + '/');
-}
-
-// The ashdi master without the variants of the given heights.
-function without(heights) {
-  var lines = fixture('ashdi-master.m3u8').split('\n');
-  var out = [];
-  for (var i = 0; i < lines.length; i++) {
-    var drop = heights.some(function (h) { return lines[i].indexOf('x' + h + ',') >= 0; });
-    if (drop) i++;
-    else out.push(lines[i]);
-  }
-  return out.join('\n');
-}
-
-test('bestVariant: the ashdi master plays 1080p and carries the map, highest first', function () {
-  var r = core.bestVariant(fixture('ashdi-master.m3u8'), ASHDI_MASTER);
-  assert.equal(r.url, ashdiVariant(1080));
-  assert.deepEqual(Object.keys(r.quality), ['1080p', '720p', '480p']);
-  assert.equal(r.quality['720p'], ashdiVariant(720));
-});
-
-test('bestVariant: no 1080p → 720p; only 480p → 480p', function () {
-  assert.equal(core.bestVariant(without([1080]), ASHDI_MASTER).url, ashdiVariant(720));
-  assert.equal(core.bestVariant(without([1080, 720]), ASHDI_MASTER).url, ashdiVariant(480));
-});
-
-test('bestVariant: order in the master does not matter, the height does', function () {
-  var body = '#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=700000,RESOLUTION=854x480\nlow/index.m3u8\n' +
-    '#EXT-X-STREAM-INF:BANDWIDTH=2100000,RESOLUTION=1920x1080\nhigh/index.m3u8\n';
-  var r = core.bestVariant(body, 'https://h.test/a/b/master.m3u8?t=1');
-  assert.equal(r.url, 'https://h.test/a/b/high/index.m3u8', 'relative to the master folder, without its query');
-  assert.equal(core.bestVariant('#EXTM3U\n#EXT-X-STREAM-INF:RESOLUTION=1280x720\n/root/v.m3u8\n', 'https://h.test/a/m.m3u8').url,
-    'https://h.test/root/v.m3u8');
-});
-
-test('bestVariant: separate audio (the fenix master) → null, a lone video variant would play mute', function () {
-  assert.equal(core.bestVariant(fixture('fenix-master.m3u8'), 'https://media.fenixplay.xyz/x/master.m3u8'), null);
-});
-
-test('bestVariant: a media playlist or anything else → null', function () {
-  assert.equal(core.bestVariant('#EXTM3U\n#EXTINF:7.8,\nsegment1.ts\n', ASHDI_MASTER), null);
-  assert.equal(core.bestVariant('<html>403</html>', ASHDI_MASTER), null);
-  assert.equal(core.bestVariant(null, ASHDI_MASTER), null);
-});
-
 test('quality: one entry is still a map; plain URL is not a map', function () {
   assert.deepEqual(core.quality('[720p]https://a/720.m3u8'), { url: 'https://a/720.m3u8', quality: { '720p': 'https://a/720.m3u8' } });
   assert.deepEqual(core.quality('https://a/x.m3u8'), { url: 'https://a/x.m3u8' });

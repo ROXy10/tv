@@ -48,16 +48,12 @@ function makeEnv(opts) {
   // opts.at = ms on env.Date's clock at start, e.g. another env's now() to continue its time after a reload.
   var now = opts.at ? opts.at - EPOCH : 0;
   var timerSeq = 0;
-  var calls = { noty: [], components: [], params: [], net: [], rating: [], master: [], log: [], loading: [], toggle: [], select: [], play: [], playlist: [], focus: [], reload: 0 };
+  var calls = { noty: [], components: [], params: [], net: [], rating: [], log: [], loading: [], toggle: [], select: [], play: [], playlist: [], focus: [], reload: 0 };
   var responses = [];
   // Voice rating requests log to calls.rating and answer from their own queue, so flows that ignore the rating keep theirs.
   var ratings = [];
   var RATING_URL = /voice_statsr\.php|dub-ratings/;
   var NO_RATING = { err: [{ status: 404, message: 'request error: no rating in this test' }] };
-  // HLS master requests (quality pick) likewise: none queued → 404, so the master plays as is.
-  var masters = [];
-  var MASTER_URL = /\.m3u8(\?|$)/;
-  var NO_MASTER = { err: [{ status: 404, message: 'request error: no master in this test' }] };
   var held = null;
   var controller = opts.controller || 'full_start';
   var cancel = null;
@@ -93,9 +89,9 @@ function makeEnv(opts) {
     this.clear = function () { live = false; };
     ['native', 'silent'].forEach(function (method) {
       self[method] = function (url, ok, err, post, params) {
-        var kind = RATING_URL.test(url) ? 'rating' : MASTER_URL.test(url) ? 'master' : 'net';
-        calls[kind].push({ method: method, url: url, post: post, params: params });
-        var r = kind === 'rating' ? ratings.shift() || NO_RATING : kind === 'master' ? masters.shift() || NO_MASTER : responses.shift();
+        var rating = RATING_URL.test(url);
+        calls[rating ? 'rating' : 'net'].push({ method: method, url: url, post: post, params: params });
+        var r = rating ? ratings.shift() || NO_RATING : responses.shift();
         function fire() {
           if (!live || !r || r.never) return;
           if ('err' in r) err.apply(null, r.err);
@@ -320,8 +316,6 @@ function makeEnv(opts) {
     respond: function (r) { responses.push(r); },
     // Answer of the next Voice rating request; none queued → 404. { never: true } stays silent like a hung request.
     rate: function (r) { ratings.push(r); },
-    // Answer of the next HLS master request; none queued → 404.
-    master: function (r) { masters.push(r); },
     // Requests made after hold() answer only on release(), like a slow network.
     hold: function () { held = []; },
     release: function () {
